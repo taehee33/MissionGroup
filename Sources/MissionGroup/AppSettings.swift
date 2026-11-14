@@ -15,6 +15,30 @@ enum HotCorner: String, CaseIterable, Identifiable {
     }
 }
 
+/// 썸네일 캡처 화질. 낮출수록 캡처가 빨라지는 대신 썸네일이 흐려진다.
+enum ThumbnailQuality: String, CaseIterable, Identifiable {
+    case high, medium, low
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .high: "높음 (기본값)"
+        case .medium: "보통"
+        case .low: "낮음"
+        }
+    }
+    /// 타일 크기 대비 캡처 해상도 배율
+    var scale: CGFloat {
+        switch self {
+        case .high: 1.0
+        case .medium: 0.6
+        case .low: 0.35
+        }
+    }
+    static var current: ThumbnailQuality {
+        ThumbnailQuality(rawValue: UserDefaults.standard.string(forKey: SettingsKey.thumbnailQuality) ?? "") ?? .high
+    }
+}
+
 enum SettingsKey {
     static let hotkeyEnabled = "trigger.hotkey.enabled"
     static let hotkeyKeyCode = "trigger.hotkey.keyCode"
@@ -27,9 +51,13 @@ enum SettingsKey {
     static let hoverDelayMs = "overlay.hoverDelayMs"
     static let blurBackground = "overlay.blurBackground"
     static let blurAmount = "overlay.blurAmount"          // 0.0 ~ 1.0
+    static let thumbnailQuality = "overlay.thumbnailQuality"
+    static let thumbnailCache = "overlay.thumbnailCache"
+    static let fadeMs = "overlay.fadeMs"
 
     /// 추천 기본값
     static let defaultHoverDelayMs = 150.0   // 일반적인 "멈춤 의도" 감지 기준(100~200ms)의 중간
+    static let defaultFadeMs = 100.0         // 열고 닫을 때 페이드 시간
     static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
 
     static func registerDefaults() {
@@ -45,6 +73,9 @@ enum SettingsKey {
             hoverDelayMs: defaultHoverDelayMs,
             blurBackground: true,
             blurAmount: defaultBlurAmount,
+            thumbnailQuality: ThumbnailQuality.high.rawValue,
+            thumbnailCache: true,
+            fadeMs: defaultFadeMs,
         ])
     }
 }
