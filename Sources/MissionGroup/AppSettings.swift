@@ -23,6 +23,7 @@ enum SettingsKey {
     static let hotCornerEnabled = "trigger.hotCorner.enabled"
     static let hotCorner = "trigger.hotCorner.corner"
     static let gestureEnabled = "trigger.gesture.enabled"
+    static let gestureFingers = "trigger.gesture.fingers"
     static let hoverDelayMs = "overlay.hoverDelayMs"
     static let blurBackground = "overlay.blurBackground"
 
@@ -35,6 +36,7 @@ enum SettingsKey {
             hotCornerEnabled: false,
             hotCorner: HotCorner.topLeft.rawValue,
             gestureEnabled: false,
+            gestureFingers: 4,
             hoverDelayMs: 120.0,
             blurBackground: true,
         ])
@@ -78,10 +80,20 @@ struct HotkeyRecorder: View {
     @State private var monitor: Any?
 
     var body: some View {
-        Button(recording ? "키 조합을 누르세요…" : display) {
-            recording ? stop() : start()
+        HStack(spacing: 8) {
+            Button(recording ? "키 조합을 누르세요… (ESC 취소)" : display) {
+                recording ? stop() : start()
+            }
+            .frame(minWidth: 140)
+            .help("클릭한 뒤 원하는 키 조합을 누르면 바뀝니다")
+
+            Button("기본값") {
+                keyCode = kVK_UpArrow
+                modifiers = controlKey | optionKey
+                display = "⌃⌥↑"
+            }
+            .disabled(recording || display == "⌃⌥↑")
         }
-        .frame(minWidth: 140)
         .onDisappear(perform: stop)
     }
 
