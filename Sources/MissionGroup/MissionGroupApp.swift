@@ -27,6 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
+    /// 이미 실행 중일 때 Finder/Spotlight/Launchpad에서 앱을 다시 열면 설정 창 표시
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindow.shared.show()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsKey.registerDefaults()
         // 특수키는 표시 문자열을 현재 규칙으로 다시 계산 (예전 버전의 "?"·"Page Up" 표시 정리)
@@ -42,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         syncTriggers()
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
+        if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
+        // SwiftUI가 시작 시 메뉴를 설치하므로 한 박자 뒤에 교체
+        DispatchQueue.main.async { MainMenu.install() }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.syncTriggers() } }
@@ -129,7 +138,6 @@ struct MenuContent: View {
             get: { dock.isEnabled },
             set: { dock.set($0) }
         ))
-        .keyboardShortcut("g")
 
         if let err = dock.lastError {
             Text(err)
@@ -144,10 +152,8 @@ struct MenuContent: View {
         Button("권한 설정 안내…") { PermissionGuide.shared.show() }
 
         Button("설정…") { SettingsWindow.shared.show() }
-            .keyboardShortcut(",")
 
         Button("종료") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
     }
 }
 
@@ -307,5 +313,48 @@ struct PermissionRow: View {
             Text(title)
             Text(detail)
         }
+    }
+}
+
+/// 메뉴바 전용 앱이라 화면 위쪽 메뉴는 안 보이지만, 우리 창(설정/권한 안내)이 앞에 있을 때
+/// ⌘, / ⌘W / ⌘Q 단축키가 동작하도록 숨은 메인 메뉴를 둔다.
+@MainActor
+enum MainMenu {
+    private final class Actions: NSObject {
+        @objc func openSettings() { MainActor.assumeIsolated { SettingsWindow.shared.show() } }
+    }
+    private static let actions = Actions()
+
+    static func install() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "MissionGroup")
+        let settings = NSMenuItem(title: "설정…", action: #selector(Actions.openSettings), keyEquivalent: ",")
+        settings.target = actions
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "MissionGroup 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "윈도우")
+        windowMenu.addItem(NSMenuItem(title: "닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+
+        // 설정 창 텍스트 입력용 기본 편집 단축키
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "편집")
+        editMenu.addItem(NSMenuItem(title: "실행 취소", action: Selector(("undo:")), keyEquivalent: "z"))
+        editMenu.addItem(NSMenuItem(title: "잘라내기", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "복사", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "붙여넣기", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "전체 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+
+        NSApp.mainMenu = main
     }
 }
