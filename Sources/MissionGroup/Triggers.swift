@@ -58,9 +58,9 @@ final class HotCornerMonitor {
     }
 }
 
-// MARK: - Three-finger swipe (MultitouchSupport, 비공개 프레임워크)
+// MARK: - Multi-finger swipe (MultitouchSupport, 비공개 프레임워크)
 
-/// 트랙패드 세 손가락 위로 쓸기 → onUp, 아래로 쓸기 → onDown.
+/// 트랙패드 N손가락(기본 4) 위로 쓸기 → onUp, 아래로 쓸기 → onDown.
 /// 시스템의 Mission Control 제스처를 꺼야 둘이 동시에 실행되지 않는다.
 final class ThreeFingerSwipeMonitor {
     private typealias MTCallback = @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
@@ -74,6 +74,8 @@ final class ThreeFingerSwipeMonitor {
     private static let normYOffset = 36
     private static let threshold: Float = 0.12
 
+    /// 인식할 손가락 수 (3 또는 4)
+    nonisolated(unsafe) static var fingers: Int32 = 4
     nonisolated(unsafe) private static var onUp: (() -> Void)?
     nonisolated(unsafe) private static var onDown: (() -> Void)?
     nonisolated(unsafe) private static var startY: Float?
@@ -140,12 +142,12 @@ final class ThreeFingerSwipeMonitor {
 
     private static let callback: MTCallback = { _, data, count, _, _ in
         guard let data else { return 0 }
-        if count == 3 {
+        if count == fingers {
             var sum: Float = 0
-            for i in 0..<3 {
+            for i in 0..<Int(count) {
                 sum += data.load(fromByteOffset: i * touchStride + normYOffset, as: Float.self)
             }
-            let y = sum / 3
+            let y = sum / Float(count)
             if let s = startY {
                 if !fired {
                     let dy = y - s

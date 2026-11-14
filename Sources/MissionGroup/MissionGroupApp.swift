@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotCorner.stop()
         }
 
-        // 세 손가락 쓸기
+        // 여러 손가락 쓸기
+        ThreeFingerSwipeMonitor.fingers = Int32(d.integer(forKey: SettingsKey.gestureFingers) == 3 ? 3 : 4)
         if d.bool(forKey: SettingsKey.gestureEnabled) {
             if !swipe.isRunning { swipe.start() }
         } else if swipe.isRunning {
@@ -115,6 +116,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hotCornerEnabled) private var hotCornerEnabled = false
     @AppStorage(SettingsKey.hotCorner) private var hotCorner = HotCorner.topLeft.rawValue
     @AppStorage(SettingsKey.gestureEnabled) private var gestureEnabled = false
+    @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = 120.0
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
 
@@ -137,6 +139,8 @@ struct SettingsView: View {
                 Toggle("단축키", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
                     LabeledContent("키 조합") { HotkeyRecorder() }
+                    Text("키 조합 버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘⇧Space, ⌃⌥M, F5")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Toggle("핫코너", isOn: $hotCornerEnabled)
@@ -148,9 +152,14 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Toggle("세 손가락 위로 쓸기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
+                Toggle("트랙패드 위로 쓸기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
                 if gestureEnabled {
-                    Text("시스템 설정 > 트랙패드 > 추가 제스처 > Mission Control을 꺼야 시스템 화면과 겹치지 않습니다.")
+                    Picker("손가락 수", selection: $gestureFingers) {
+                        Text("세 손가락").tag(3)
+                        Text("네 손가락").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    Text("시스템 설정 > 트랙패드 > 추가 제스처 > Mission Control이 같은 손가락 수로 켜져 있으면 둘 다 실행됩니다. 끄거나 다른 손가락 수로 바꿔 주세요.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("트랙패드 설정 열기") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
