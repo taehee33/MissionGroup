@@ -28,6 +28,10 @@ enum SettingsKey {
     static let blurBackground = "overlay.blurBackground"
     static let blurAmount = "overlay.blurAmount"          // 0.0 ~ 1.0
 
+    /// 추천 기본값
+    static let defaultHoverDelayMs = 150.0   // 일반적인 "멈춤 의도" 감지 기준(100~200ms)의 중간
+    static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
+
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             hotkeyEnabled: true,
@@ -38,9 +42,9 @@ enum SettingsKey {
             hotCorner: HotCorner.topLeft.rawValue,
             gestureEnabled: false,
             gestureFingers: 4,
-            hoverDelayMs: 120.0,
+            hoverDelayMs: defaultHoverDelayMs,
             blurBackground: true,
-            blurAmount: 1.0,
+            blurAmount: defaultBlurAmount,
         ])
     }
 }

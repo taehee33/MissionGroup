@@ -128,7 +128,7 @@ struct OverlayView: View {
     let displayBounds: CGRect
     let isPrimary: Bool
     @AppStorage(SettingsKey.blurBackground) private var blur = true
-    @AppStorage(SettingsKey.blurAmount) private var blurAmount = 1.0
+    @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
 
     var body: some View {
         ZStack {

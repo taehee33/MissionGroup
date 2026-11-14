@@ -159,9 +159,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hotCorner) private var hotCorner = HotCorner.topLeft.rawValue
     @AppStorage(SettingsKey.gestureEnabled) private var gestureEnabled = false
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
-    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = 120.0
+    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
-    @AppStorage(SettingsKey.blurAmount) private var blurAmount = 1.0
+    @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
@@ -214,11 +214,19 @@ struct SettingsView: View {
                 Toggle("뒷배경 블러", isOn: $blurBackground)
                 if blurBackground {
                     LabeledContent("블러 강도: \(Int(blurAmount * 100))%") {
-                        Slider(value: $blurAmount, in: 0.1...1, step: 0.05)
+                        HStack {
+                            Slider(value: $blurAmount, in: 0.1...1, step: 0.05)
+                            Button("기본값") { blurAmount = SettingsKey.defaultBlurAmount }
+                                .disabled(blurAmount == SettingsKey.defaultBlurAmount)
+                        }
                     }
                 }
                 LabeledContent("그룹 펼침 대기 시간: \(Int(hoverDelayMs))ms") {
-                    Slider(value: $hoverDelayMs, in: 0...400, step: 10)
+                    HStack {
+                        Slider(value: $hoverDelayMs, in: 0...400, step: 10)
+                        Button("기본값") { hoverDelayMs = SettingsKey.defaultHoverDelayMs }
+                            .disabled(hoverDelayMs == SettingsKey.defaultHoverDelayMs)
+                    }
                 }
                 Text("묶인 그룹 위에 마우스를 이만큼 올려두면 펼쳐집니다. 0이면 즉시 펼쳐지고, 늘리면 마우스로 지나가기만 할 때 실수로 펼쳐지는 걸 막아줍니다.")
                     .font(.caption).foregroundStyle(.secondary)
