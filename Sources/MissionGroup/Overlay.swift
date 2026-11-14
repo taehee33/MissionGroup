@@ -7,7 +7,10 @@ import SwiftUI
 final class OverlayModel: ObservableObject {
     enum State { case loading, needsPermission, ready([WindowItem]), failed(String) }
     @Published var state: State = .loading
+    /// 열 때마다 증가. 이전에 열었을 때의 늦은 결과가 덮어쓰지 않게 하고, 뷰 상태(펼침 등)를 초기화하는 데 쓴다.
+    @Published private(set) var generation = 0
     var onClose: () -> Void = {}
+    private var loadTask: Task<Void, Never>?
 
     func reload() {
         guard WindowCatalog.hasScreenCapturePermission else {
@@ -15,11 +18,44 @@ final class OverlayModel: ObservableObject {
             state = .needsPermission
             return
         }
+        generation += 1
+        let gen = generation
         state = .loading
-        Task {
-            do { state = .ready(try await WindowCatalog.load()) }
-            catch { state = .failed(error.localizedDescription) }
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            do {
+                // 1) 창 목록만 먼저 받아 바로 배치 → 썸네일 자리 표시
+                let entries = try await WindowCatalog.list()
+                guard let self, gen == self.generation else { return }
+                self.state = .ready(entries.map(\.item))
+
+                // 2) 썸네일은 병렬로 캡처해서 도착하는 대로 채운다
+                await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
+                    for e in entries {
+                        let window = e.window, id = e.item.id
+                        group.addTask { (id, try? await WindowCatalog.capture(window)) }
+                    }
+                    for await (id, img) in group {
+                        guard gen == self.generation, !Task.isCancelled else { group.cancelAll(); return }
+                        guard let img, case .ready(var items) = self.state,
+                              let i = items.firstIndex(where: { $0.id == id }) else { continue }
+                        items[i].image = img
+                        self.state = .ready(items)
+                    }
+                }
+            } catch {
+                guard let self, gen == self.generation else { return }
+                self.state = .failed(error.localizedDescription)
+            }
         }
+    }
+
+    /// 닫힌 뒤 썸네일을 메모리에서 비운다 (다음에 열 때 어차피 새로 캡처)
+    func clear() {
+        loadTask?.cancel()
+        loadTask = nil
+        generation += 1   // 진행 중이던 캡처 결과가 늦게 도착해도 무시
+        state = .loading
     }
 
     func activate(_ item: WindowItem) {
@@ -39,44 +75,58 @@ final class OverlayPanel: NSPanel {
 }
 
 /// 모니터마다 패널 하나씩. 각 패널은 그 모니터에 있는 창만 보여준다.
+/// 패널과 SwiftUI 호스팅 뷰는 한 번 만들어 재사용한다 (열 때마다 새로 만들면 느림).
 @MainActor
 final class OverlayController {
     static let shared = OverlayController()
 
-    private var panels: [OverlayPanel] = []
+    private var panels: [CGDirectDisplayID: OverlayPanel] = [:]
     private let model = OverlayModel()
     private var resignObserver: NSObjectProtocol?
+    private var shown = false
 
-    var isVisible: Bool { panels.contains { $0.isVisible } }
+    var isVisible: Bool { shown }
+
+    init() {
+        model.onClose = { [weak self] in self?.close() }
+    }
 
     func toggle() { isVisible ? close() : show() }
 
+    /// 시작 시 패널을 미리 만들어 첫 표시를 빠르게
+    func prepare() {
+        for screen in NSScreen.screens { _ = panel(for: screen, isPrimary: false) }
+    }
+
     func show() {
-        guard !isVisible else { return }
+        guard !shown else { return }
         // 화면 기록 권한이 없으면 빈 화면 대신 안내 창
         guard WindowCatalog.hasScreenCapturePermission else {
             PermissionGuide.shared.show()
             return
         }
-        panels.forEach { $0.orderOut(nil) }
-        panels = []
-
-        model.onClose = { [weak self] in self?.close() }
+        shown = true
         model.reload()
 
         let mouse = NSEvent.mouseLocation
+        let screens = NSScreen.screens
+        let ids = Set(screens.map(\.displayID))
+        // 분리된 모니터의 패널 정리
+        for (id, p) in panels where !ids.contains(id) { p.orderOut(nil); panels[id] = nil }
+
         NSApp.activate(ignoringOtherApps: true)
-        for screen in NSScreen.screens {
+        var active: [OverlayPanel] = []
+        for screen in screens {
             let isPrimary = NSMouseInRect(mouse, screen.frame, false)
-            let p = makePanel(for: screen, isPrimary: isPrimary)
-            panels.append(p)
+            let p = panel(for: screen, isPrimary: isPrimary)
+            active.append(p)
             p.alphaValue = 0
             if isPrimary { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() }
         }
-        if !panels.contains(where: { $0.isKeyWindow }) { panels.first?.makeKeyAndOrderFront(nil) }
+        if !active.contains(where: { $0.isKeyWindow }) { active.first?.makeKeyAndOrderFront(nil) }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
-            panels.forEach { $0.animator().alphaValue = 1 }
+            active.forEach { $0.animator().alphaValue = 1 }
         }
 
         // 다른 앱으로 포커스가 넘어가면 닫기
@@ -88,17 +138,29 @@ final class OverlayController {
     }
 
     func close() {
-        let closing = panels.filter { $0.isVisible }
-        guard !closing.isEmpty else { return }
+        guard shown else { return }
+        shown = false
+        let closing = panels.values.filter { $0.isVisible }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             closing.forEach { $0.animator().alphaValue = 0 }
-        }) {
-            closing.forEach { $0.orderOut(nil) }
+        }) { [weak self] in
+            MainActor.assumeIsolated {
+                // 닫히는 도중 다시 열렸으면 숨기지 않는다
+                guard let self, !self.shown else { return }
+                closing.forEach { $0.orderOut(nil) }
+                self.model.clear()
+            }
         }
     }
 
-    private func makePanel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
+    private func panel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
+        let root = OverlayView(model: model, displayBounds: screen.cgBounds, isPrimary: isPrimary)
+        if let p = panels[screen.displayID] {
+            if p.frame != screen.frame { p.setFrame(screen.frame, display: false) }
+            (p.contentView as? NSHostingView<OverlayView>)?.rootView = root
+            return p
+        }
         let p = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         p.setFrame(screen.frame, display: false)
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.overlayWindow)))
@@ -108,16 +170,20 @@ final class OverlayController {
         p.hasShadow = false
         p.isReleasedWhenClosed = false
         p.onCancel = { [weak self] in self?.close() }
-        p.contentView = NSHostingView(rootView: OverlayView(model: model, displayBounds: screen.cgBounds, isPrimary: isPrimary))
+        p.contentView = NSHostingView(rootView: root)
+        panels[screen.displayID] = p
         return p
     }
 }
 
 extension NSScreen {
+    var displayID: CGDirectDisplayID {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+    }
+
     /// 전역 CG 좌표(주 디스플레이 좌상단 원점) 기준 화면 영역 — SCWindow.frame과 같은 좌표계
     var cgBounds: CGRect {
-        let id = (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-        return CGDisplayBounds(id)
+        CGDisplayBounds(displayID)
     }
 }
 
@@ -162,6 +228,7 @@ struct OverlayView: View {
                     if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
                 } else {
                     ExposeView(items: items, onSelect: model.activate, onDismiss: model.onClose)
+                        .id(model.generation)   // 새로 열 때 펼침/호버 상태 초기화
                 }
             }
         }
