@@ -23,9 +23,9 @@ final class OverlayModel: ObservableObject {
     }
 
     func activate(_ item: WindowItem) {
-        // M2: 해당 앱을 앞으로. 특정 창 raise는 M4(손쉬운 사용 API)에서.
-        NSRunningApplication(processIdentifier: item.pid)?.activate()
+        if !WindowActivator.isTrusted { WindowActivator.requestTrust() }
         onClose()
+        WindowActivator.focus(item)
     }
 }
 
@@ -38,44 +38,64 @@ final class OverlayPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
+/// 모니터마다 패널 하나씩. 각 패널은 그 모니터에 있는 창만 보여준다.
 @MainActor
 final class OverlayController {
     static let shared = OverlayController()
 
-    private var panel: OverlayPanel?
+    private var panels: [OverlayPanel] = []
     private let model = OverlayModel()
     private var resignObserver: NSObjectProtocol?
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    var isVisible: Bool { panels.contains { $0.isVisible } }
 
     func toggle() { isVisible ? close() : show() }
 
     func show() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main!
-
-        let panel = self.panel ?? makePanel()
-        self.panel = panel
-        panel.setFrame(screen.frame, display: false)
+        guard !isVisible else { return }
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
 
         model.onClose = { [weak self] in self?.close() }
         model.reload()
 
-        panel.alphaValue = 0
+        let mouse = NSEvent.mouseLocation
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 1 }
-    }
+        for screen in NSScreen.screens {
+            let isPrimary = NSMouseInRect(mouse, screen.frame, false)
+            let p = makePanel(for: screen, isPrimary: isPrimary)
+            panels.append(p)
+            p.alphaValue = 0
+            if isPrimary { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() }
+        }
+        if !panels.contains(where: { $0.isKeyWindow }) { panels.first?.makeKeyAndOrderFront(nil) }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            panels.forEach { $0.animator().alphaValue = 1 }
+        }
 
-    func close() {
-        guard let panel, panel.isVisible else { return }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; panel.animator().alphaValue = 0 }) {
-            panel.orderOut(nil)
+        // 다른 앱으로 포커스가 넘어가면 닫기
+        if resignObserver == nil {
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.close() } }
         }
     }
 
-    private func makePanel() -> OverlayPanel {
-        let p = OverlayPanel(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+    func close() {
+        let closing = panels.filter { $0.isVisible }
+        guard !closing.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            closing.forEach { $0.animator().alphaValue = 0 }
+        }) {
+            closing.forEach { $0.orderOut(nil) }
+        }
+    }
+
+    private func makePanel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
+        let p = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+        p.setFrame(screen.frame, display: false)
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.overlayWindow)))
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.isOpaque = false
@@ -83,11 +103,16 @@ final class OverlayController {
         p.hasShadow = false
         p.isReleasedWhenClosed = false
         p.onCancel = { [weak self] in self?.close() }
-        p.contentView = NSHostingView(rootView: OverlayView(model: model))
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: p, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.close() } }
+        p.contentView = NSHostingView(rootView: OverlayView(model: model, displayBounds: screen.cgBounds, isPrimary: isPrimary))
         return p
+    }
+}
+
+extension NSScreen {
+    /// 전역 CG 좌표(주 디스플레이 좌상단 원점) 기준 화면 영역 — SCWindow.frame과 같은 좌표계
+    var cgBounds: CGRect {
+        let id = (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+        return CGDisplayBounds(id)
     }
 }
 
@@ -95,25 +120,38 @@ final class OverlayController {
 
 struct OverlayView: View {
     @ObservedObject var model: OverlayModel
+    let displayBounds: CGRect
+    let isPrimary: Bool
+    @AppStorage(SettingsKey.blurBackground) private var blur = true
 
     var body: some View {
         ZStack {
-            VisualEffectBackground()
-                .overlay(Color.black.opacity(0.25))
-                .contentShape(Rectangle())
-                .onTapGesture { model.onClose() }
+            Group {
+                if blur {
+                    VisualEffectBackground().overlay(Color.black.opacity(0.25))
+                } else {
+                    Color.black.opacity(0.55)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { model.onClose() }
 
             switch model.state {
             case .loading:
-                ProgressView().controlSize(.large)
+                if isPrimary { ProgressView().controlSize(.large) }
             case .needsPermission:
-                PermissionPrompt()
+                if isPrimary { PermissionPrompt() }
             case .failed(let msg):
-                Text("창 목록을 가져오지 못했습니다\n\(msg)").multilineTextAlignment(.center).foregroundStyle(.white)
-            case .ready(let items) where items.isEmpty:
-                Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8))
-            case .ready(let items):
-                ExposeView(items: items, onSelect: model.activate, onDismiss: model.onClose)
+                if isPrimary {
+                    Text("창 목록을 가져오지 못했습니다\n\(msg)").multilineTextAlignment(.center).foregroundStyle(.white)
+                }
+            case .ready(let all):
+                let items = all.filter { displayBounds.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+                if items.isEmpty {
+                    if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
+                } else {
+                    ExposeView(items: items, onSelect: model.activate, onDismiss: model.onClose)
+                }
             }
         }
         .ignoresSafeArea()
