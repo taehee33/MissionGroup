@@ -61,17 +61,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct MissionGroupApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var dock = DockGrouping()
+    @ObservedObject private var dock = DockGrouping.shared
 
     var body: some Scene {
         MenuBarExtra("MissionGroup", systemImage: "rectangle.3.group") {
             MenuContent(dock: dock)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
 
-        Settings {
-            SettingsView(dock: dock)
+/// 메뉴바 전용 앱에서는 SwiftUI Settings 창이 안 뜨거나 뒤에 숨는 경우가 있어 직접 띄운다.
+@MainActor
+final class SettingsWindow {
+    static let shared = SettingsWindow()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false)
+            w.title = "MissionGroup 설정"
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: SettingsView(dock: DockGrouping.shared))
+            w.setContentSize(NSSize(width: 480, height: 640))
+            w.center()
+            window = w
         }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -98,11 +118,8 @@ struct MenuContent: View {
 
         Button("권한 설정 안내…") { PermissionGuide.shared.show() }
 
-        SettingsLink { Text("설정…") }
+        Button("설정…") { SettingsWindow.shared.show() }
             .keyboardShortcut(",")
-            .simultaneousGesture(TapGesture().onEnded {
-                NSApp.activate(ignoringOtherApps: true)
-            })
 
         Button("종료") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -203,7 +220,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        .frame(minWidth: 480, minHeight: 500)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
     }
