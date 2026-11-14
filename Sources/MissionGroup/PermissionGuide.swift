@@ -36,6 +36,7 @@ final class PermissionGuide {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", path]
         try? p.run()
+        AppDelegate.skipQuitConfirm = true
         NSApp.terminate(nil)
     }
 }
