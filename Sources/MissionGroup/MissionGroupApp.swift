@@ -1,8 +1,36 @@
 import SwiftUI
 import ServiceManagement
+import Carbon
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var hotKey: HotKey?
+    private var defaultsObserver: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [SettingsKey.hotkeyEnabled: true])
+        syncHotKey()
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.syncHotKey() } }
+    }
+
+    /// 설정의 "단축키" 토글에 맞춰 ⌃⌥↑ 등록/해제
+    private func syncHotKey() {
+        let enabled = UserDefaults.standard.bool(forKey: SettingsKey.hotkeyEnabled)
+        if enabled, hotKey == nil {
+            hotKey = HotKey(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey)) {
+                MainActor.assumeIsolated { OverlayController.shared.toggle() }
+            }
+        } else if !enabled, hotKey != nil {
+            hotKey = nil
+        }
+    }
+}
 
 @main
 struct MissionGroupApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var dock = DockGrouping()
 
     var body: some Scene {
@@ -30,6 +58,10 @@ struct MenuContent: View {
         if let err = dock.lastError {
             Text(err)
         }
+
+        Divider()
+
+        Button("창 보기 (⌃⌥↑)") { OverlayController.shared.show() }
 
         Divider()
 
@@ -67,7 +99,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("오버레이 실행 방법 (M4에서 동작 예정)") {
+            Section("창 보기 실행 방법 (단축키만 지금 동작, 나머지는 M4)") {
                 Toggle("단축키", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
                     LabeledContent("키 조합", value: hotkeyDisplay)
