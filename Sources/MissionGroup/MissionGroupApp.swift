@@ -178,24 +178,35 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("창 보기 실행 방법") {
-                Toggle("단축키", isOn: $hotkeyEnabled)
+            Section {
+                Toggle("단축키로 열기", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
                     LabeledContent("키 조합") { HotkeyRecorder() }
-                    Text("키 조합 버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘⇧Space, ⌃⌥M, F5")
+                    Text("키 조합 버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘+⇧+Space, ⌃+⌥+M, F5")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            } header: {
+                Label("단축키", systemImage: "keyboard")
+            }
 
-                Toggle("핫코너", isOn: $hotCornerEnabled)
+            Section {
+                Toggle("핫코너로 열기", isOn: $hotCornerEnabled)
                 if hotCornerEnabled {
                     Picker("모서리", selection: $hotCorner) {
                         ForEach(HotCorner.allCases) { Text($0.label).tag($0.rawValue) }
                     }
-                    Text("시스템 핫코너(데스크탑 및 Dock > 핫 코너)에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다.")
+                    Text("시스템 설정 > 데스크탑 및 Dock > 핫 코너…에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다. 그 모서리를 '-'로 바꿔 주세요.")
                         .font(.caption).foregroundStyle(.secondary)
+                    Button("핫코너 설정 열기") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")!)
+                    }
                 }
+            } header: {
+                Label("핫코너", systemImage: "rectangle.inset.topleft.filled")
+            }
 
-                Toggle("트랙패드 위로 쓸기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
+            Section {
+                Toggle("위로 쓸어 열기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
                 if gestureEnabled {
                     Picker("손가락 수", selection: $gestureFingers) {
                         Text("세 손가락").tag(3)
@@ -208,6 +219,8 @@ struct SettingsView: View {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
                     }
                 }
+            } header: {
+                Label("트랙패드 제스처", systemImage: "hand.draw")
             }
 
             Section("창 보기 화면") {
