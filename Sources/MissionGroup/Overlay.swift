@@ -113,68 +113,10 @@ struct OverlayView: View {
             case .ready(let items) where items.isEmpty:
                 Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8))
             case .ready(let items):
-                WindowGrid(items: items, onSelect: model.activate)
+                ExposeView(items: items, onSelect: model.activate, onDismiss: model.onClose)
             }
         }
         .ignoresSafeArea()
-    }
-}
-
-struct WindowGrid: View {
-    let items: [WindowItem]
-    let onSelect: (WindowItem) -> Void
-
-    var body: some View {
-        GeometryReader { geo in
-            let rects = GridLayout.rects(for: items.map { $0.frame.size }, in: geo.size)
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                    WindowTile(item: item, onSelect: { onSelect(item) })
-                        .frame(width: rects[i].width, height: rects[i].height)
-                        .position(x: rects[i].midX, y: rects[i].midY)
-                }
-            }
-        }
-    }
-}
-
-struct WindowTile: View {
-    let item: WindowItem
-    let onSelect: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let img = item.image {
-                    Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
-                } else {
-                    RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1))
-                        .aspectRatio(item.frame.width / item.frame.height, contentMode: .fit)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: hovering ? 3 : 0))
-            .shadow(color: .black.opacity(0.35), radius: hovering ? 18 : 10, y: 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            HStack(spacing: 6) {
-                if let icon = item.appIcon {
-                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                }
-                Text(item.title.isEmpty ? item.appName : item.title)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Capsule().fill(.black.opacity(hovering ? 0.55 : 0.3)))
-        }
-        .scaleEffect(hovering ? 1.03 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture(perform: onSelect)
     }
 }
 
