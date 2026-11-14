@@ -9,8 +9,8 @@ struct WindowItem: Identifiable {
     let pid: pid_t
     let frame: CGRect          // 전역 좌표 (주 디스플레이 좌상단 원점)
     let zIndex: Int            // 0 = 가장 앞
+    let appIcon: NSImage?      // 렌더링마다 조회하지 않도록 목록 만들 때 한 번만
     var image: CGImage?
-    var appIcon: NSImage? { NSRunningApplication(processIdentifier: pid)?.icon }
 }
 
 enum WindowCatalog {
@@ -19,8 +19,14 @@ enum WindowCatalog {
     @discardableResult
     static func requestScreenCapturePermission() -> Bool { CGRequestScreenCaptureAccess() }
 
-    /// 현재 Space에 보이는 일반 창 목록 + 썸네일
-    static func load(maxThumbSide: CGFloat = 900) async throws -> [WindowItem] {
+    /// 앱 시작 직후 ScreenCaptureKit 연결을 미리 맺어 둔다 (첫 창 보기 지연 감소)
+    static func warmUp() async {
+        guard hasScreenCapturePermission else { return }
+        _ = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    }
+
+    /// 현재 Space에 보이는 일반 창 목록 (썸네일 없음, 빠름). 캡처용 SCWindow도 함께 돌려준다.
+    static func list() async throws -> [(item: WindowItem, window: SCWindow)] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         // 앞→뒤 순서는 CGWindowList 기준
         let order: [CGWindowID: Int] = {
@@ -32,40 +38,33 @@ enum WindowCatalog {
             return m
         }()
 
-        let candidates = content.windows.filter { w in
-            guard let app = w.owningApplication else { return false }
-            return w.windowLayer == 0
-                && w.isOnScreen
-                && w.frame.width >= 80 && w.frame.height >= 60
-                && app.bundleIdentifier != "com.apple.dock"
-                && app.bundleIdentifier != "com.apple.WindowManager"
+        var icons: [pid_t: NSImage?] = [:]
+        return content.windows.compactMap { w -> (item: WindowItem, window: SCWindow)? in
+            guard let app = w.owningApplication,
+                  w.windowLayer == 0, w.isOnScreen,
+                  w.frame.width >= 80, w.frame.height >= 60,
+                  app.bundleIdentifier != "com.apple.dock",
+                  app.bundleIdentifier != "com.apple.WindowManager"
+            else { return nil }
+            let pid = app.processID
+            if icons[pid] == nil { icons[pid] = NSRunningApplication(processIdentifier: pid)?.icon }
+            let item = WindowItem(
+                id: w.windowID,
+                title: w.title ?? "",
+                appName: app.applicationName,
+                bundleID: app.bundleIdentifier,
+                pid: pid,
+                frame: w.frame,
+                zIndex: order[w.windowID] ?? Int.max,
+                appIcon: icons[pid] ?? nil,
+                image: nil
+            )
+            return (item, w)
         }
-
-        return try await withThrowingTaskGroup(of: WindowItem.self) { group in
-            for w in candidates {
-                group.addTask {
-                    let app = w.owningApplication!
-                    var item = WindowItem(
-                        id: w.windowID,
-                        title: w.title ?? "",
-                        appName: app.applicationName,
-                        bundleID: app.bundleIdentifier,
-                        pid: app.processID,
-                        frame: w.frame,
-                        zIndex: order[w.windowID] ?? Int.max,
-                        image: nil
-                    )
-                    item.image = try? await capture(w, maxSide: maxThumbSide)
-                    return item
-                }
-            }
-            var result: [WindowItem] = []
-            for try await item in group { result.append(item) }
-            return result.sorted { $0.zIndex < $1.zIndex }
-        }
+        .sorted { $0.item.zIndex < $1.item.zIndex }
     }
 
-    private static func capture(_ window: SCWindow, maxSide: CGFloat) async throws -> CGImage {
+    static func capture(_ window: SCWindow, maxSide: CGFloat = 900) async throws -> CGImage {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)

@@ -47,6 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        characters: nil), forKey: SettingsKey.hotkeyDisplay)
         }
         syncTriggers()
+        // 첫 창 보기가 느리지 않도록 패널과 ScreenCaptureKit 연결을 미리 준비
+        DispatchQueue.main.async {
+            OverlayController.shared.prepare()
+            Task.detached(priority: .utility) { await WindowCatalog.warmUp() }
+        }
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
         // SwiftUI가 시작 시 메뉴를 설치하므로 한 박자 뒤에 교체
