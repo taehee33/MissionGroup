@@ -32,7 +32,7 @@ enum SettingsKey {
             hotkeyEnabled: true,
             hotkeyKeyCode: kVK_UpArrow,
             hotkeyModifiers: controlKey | optionKey,
-            hotkeyDisplay: "⌃⌥↑",
+            hotkeyDisplay: "⌃+⌥+↑",
             hotCornerEnabled: false,
             hotCorner: HotCorner.topLeft.rawValue,
             gestureEnabled: false,
@@ -61,12 +61,24 @@ enum KeyFormatter {
     ]
 
     static func display(keyCode: Int, carbonModifiers m: Int, characters: String?) -> String {
-        var s = fnKeys[keyCode] != nil ? "fn" : ""
-        if m & controlKey != 0 { s += "⌃" }
-        if m & optionKey != 0 { s += "⌥" }
-        if m & shiftKey != 0 { s += "⇧" }
-        if m & cmdKey != 0 { s += "⌘" }
-        return s + keyName(keyCode: keyCode, characters: characters)
+        var parts: [String] = fnKeys[keyCode] != nil ? ["fn"] : []
+        if m & controlKey != 0 { parts.append("⌃") }
+        if m & optionKey != 0 { parts.append("⌥") }
+        if m & shiftKey != 0 { parts.append("⇧") }
+        if m & cmdKey != 0 { parts.append("⌘") }
+        parts.append(keyName(keyCode: keyCode, characters: characters))
+        return parts.joined(separator: "+")
+    }
+
+    /// 예전 형식("⌃⌥M", "fn⌃↑")을 "+" 구분 형식으로 변환
+    static func addPlus(_ s: String) -> String {
+        guard !s.contains("+") else { return s }
+        var rest = Substring(s)
+        var parts: [String] = []
+        if rest.hasPrefix("fn") { parts.append("fn"); rest = rest.dropFirst(2) }
+        while let c = rest.first, "⌃⌥⇧⌘".contains(c) { parts.append(String(c)); rest = rest.dropFirst() }
+        if !rest.isEmpty { parts.append(String(rest)) }
+        return parts.joined(separator: "+")
     }
 
     static func keyName(keyCode: Int, characters: String?) -> String {
@@ -93,7 +105,7 @@ enum KeyFormatter {
 struct HotkeyRecorder: View {
     @AppStorage(SettingsKey.hotkeyKeyCode) private var keyCode = kVK_UpArrow
     @AppStorage(SettingsKey.hotkeyModifiers) private var modifiers = controlKey | optionKey
-    @AppStorage(SettingsKey.hotkeyDisplay) private var display = "⌃⌥↑"
+    @AppStorage(SettingsKey.hotkeyDisplay) private var display = "⌃+⌥+↑"
     @State private var recording = false
     @State private var monitor: Any?
 
@@ -108,9 +120,9 @@ struct HotkeyRecorder: View {
             Button("기본값") {
                 keyCode = kVK_UpArrow
                 modifiers = controlKey | optionKey
-                display = "⌃⌥↑"
+                display = "⌃+⌥+↑"
             }
-            .disabled(recording || display == "⌃⌥↑")
+            .disabled(recording || display == "⌃+⌥+↑")
         }
         .onDisappear(perform: stop)
     }
