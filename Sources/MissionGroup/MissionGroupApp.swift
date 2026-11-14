@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 특수키는 표시 문자열을 현재 규칙으로 다시 계산 (예전 버전의 "?"·"Page Up" 표시 정리)
         let d = UserDefaults.standard
         let code = d.integer(forKey: SettingsKey.hotkeyKeyCode)
+        if let shown = d.string(forKey: SettingsKey.hotkeyDisplay) {
+            d.set(KeyFormatter.addPlus(shown), forKey: SettingsKey.hotkeyDisplay)
+        }
         if KeyFormatter.fnKeys[code] != nil || KeyFormatter.special[code] != nil {
             d.set(KeyFormatter.display(keyCode: d.integer(forKey: SettingsKey.hotkeyKeyCode),
                                        carbonModifiers: d.integer(forKey: SettingsKey.hotkeyModifiers),
@@ -119,7 +122,7 @@ final class SettingsWindow {
 
 struct MenuContent: View {
     @ObservedObject var dock: DockGrouping
-    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃⌥↑"
+    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃+⌥+↑"
 
     var body: some View {
         Toggle("응용 프로그램별로 윈도우 그룹 생성", isOn: Binding(
