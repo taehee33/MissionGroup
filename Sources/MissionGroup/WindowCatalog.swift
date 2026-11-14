@@ -22,8 +22,6 @@ enum WindowCatalog {
     /// 현재 Space에 보이는 일반 창 목록 + 썸네일
     static func load(maxThumbSide: CGFloat = 900) async throws -> [WindowItem] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let myPID = ProcessInfo.processInfo.processIdentifier
-
         // 앞→뒤 순서는 CGWindowList 기준
         let order: [CGWindowID: Int] = {
             guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [:] }
@@ -38,7 +36,6 @@ enum WindowCatalog {
             guard let app = w.owningApplication else { return false }
             return w.windowLayer == 0
                 && w.isOnScreen
-                && app.processID != myPID
                 && w.frame.width >= 80 && w.frame.height >= 60
                 && app.bundleIdentifier != "com.apple.dock"
                 && app.bundleIdentifier != "com.apple.WindowManager"

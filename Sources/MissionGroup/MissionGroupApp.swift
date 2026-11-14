@@ -13,8 +13,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var defaultsObserver: NSObjectProtocol?
 
+    /// true면 확인 없이 종료 (재시작 등)
+    static var skipQuitConfirm = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if Self.skipQuitConfirm { return .terminateNow }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "MissionGroup을 종료할까요?"
+        alert.informativeText = "종료하면 단축키, 핫코너, 트랙패드 제스처로 창 보기를 열 수 없습니다."
+        alert.addButton(withTitle: "종료")
+        alert.addButton(withTitle: "취소")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsKey.registerDefaults()
+        // 예전 버전에서 저장된 깨진 표시 문자열 복구
+        let d = UserDefaults.standard
+        if let shown = d.string(forKey: SettingsKey.hotkeyDisplay),
+           shown.unicodeScalars.contains(where: { (0xE000...0xF8FF).contains($0.value) }) {
+            d.set(KeyFormatter.display(keyCode: d.integer(forKey: SettingsKey.hotkeyKeyCode),
+                                       carbonModifiers: d.integer(forKey: SettingsKey.hotkeyModifiers),
+                                       characters: nil), forKey: SettingsKey.hotkeyDisplay)
+        }
         syncTriggers()
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         defaultsObserver = NotificationCenter.default.addObserver(

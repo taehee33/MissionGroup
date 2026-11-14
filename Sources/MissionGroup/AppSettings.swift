@@ -61,14 +61,28 @@ enum KeyFormatter {
         if m & optionKey != 0 { s += "⌥" }
         if m & shiftKey != 0 { s += "⇧" }
         if m & cmdKey != 0 { s += "⌘" }
-        let special: [Int: String] = [
+        return s + keyName(keyCode: keyCode, characters: characters)
+    }
+
+    static func keyName(keyCode: Int, characters: String?) -> String {
+        if let name = special[keyCode] { return name }
+        // 화살표·기능키 등은 비공개 영역 문자(U+F700~)로 와서 "?"로 보이므로 걸러냄
+        if let c = characters, let u = c.unicodeScalars.first,
+           !(0xE000...0xF8FF).contains(u.value), !CharacterSet.controlCharacters.contains(u),
+           !c.trimmingCharacters(in: .whitespaces).isEmpty {
+            return c.uppercased()
+        }
+        return "Key\(keyCode)"
+    }
+
+    static let special: [Int: String] = [
             kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_LeftArrow: "←", kVK_RightArrow: "→",
             kVK_Space: "Space", kVK_Tab: "⇥", kVK_Return: "↩", kVK_Escape: "⎋",
             kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
             kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
+            kVK_PageUp: "Page Up", kVK_PageDown: "Page Down", kVK_Home: "Home", kVK_End: "End",
+            kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
         ]
-        return s + (special[keyCode] ?? (characters ?? "?").uppercased())
-    }
 }
 
 /// 클릭 후 원하는 키 조합을 누르면 저장. ESC = 취소. 수식키가 하나 이상 있어야 한다(F키 제외).

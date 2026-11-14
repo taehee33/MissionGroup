@@ -15,6 +15,14 @@ enum WindowActivator {
     }
 
     static func focus(_ item: WindowItem) {
+        // 우리 앱 창(설정 등)은 AppKit으로 직접
+        if item.pid == ProcessInfo.processInfo.processIdentifier {
+            if let w = NSApp.windows.first(where: { $0.windowNumber == Int(item.id) }) {
+                NSApp.activate(ignoringOtherApps: true)
+                w.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
         let app = NSRunningApplication(processIdentifier: item.pid)
         guard isTrusted else {
             // 권한이 없으면 앱 단위로만 이동
