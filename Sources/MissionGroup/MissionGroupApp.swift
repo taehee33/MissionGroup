@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsKey.registerDefaults()
         syncTriggers()
+        if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.syncTriggers() } }
@@ -94,6 +95,8 @@ struct MenuContent: View {
 
         Divider()
 
+        Button("권한 설정 안내…") { PermissionGuide.shared.show() }
+
         SettingsLink { Text("설정…") }
             .keyboardShortcut(",")
             .simultaneousGesture(TapGesture().onEnded {
@@ -162,6 +165,9 @@ struct SettingsView: View {
                 }
             }
 
+            Section {
+                Button("권한 설정 안내 열기") { PermissionGuide.shared.show() }
+            }
             Section("권한") {
                 PermissionRow(
                     title: "화면 기록", detail: "창 썸네일 표시에 필요",
