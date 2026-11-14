@@ -1,0 +1,230 @@
+import SwiftUI
+
+// MARK: - Grouping
+
+struct AppGroup: Identifiable {
+    let id: String            // bundleID (없으면 pid)
+    let appName: String
+    let windows: [WindowItem] // 앞 → 뒤
+}
+
+extension Array where Element == WindowItem {
+    /// 이미 앞→뒤로 정렬된 창 목록을 앱별로 묶는다. 그룹 순서 = 가장 앞 창 기준.
+    func groupedByApp() -> [AppGroup] {
+        var order: [String] = []
+        var dict: [String: [WindowItem]] = [:]
+        for w in self {
+            let key = w.bundleID.isEmpty ? "pid:\(w.pid)" : w.bundleID
+            if dict[key] == nil { order.append(key) }
+            dict[key, default: []].append(w)
+        }
+        return order.map { AppGroup(id: $0, appName: dict[$0]![0].appName, windows: dict[$0]!) }
+    }
+}
+
+// MARK: - Layout
+
+struct TileSlot: Identifiable {
+    let item: WindowItem
+    let groupID: String
+    let rect: CGRect
+    let z: Double
+    let opacity: Double
+    let depth: Int            // 접힌 묶음에서 뒤로 몇 번째 카드인지 (0 = 맨 앞)
+    let showLabel: Bool
+    let label: String
+    let badge: Int?
+    var id: CGWindowID { item.id }
+}
+
+struct ExposeLayout {
+    private(set) var slots: [TileSlot] = []
+    private(set) var cells: [String: CGRect] = [:]
+    private(set) var hotAreas: [String: CGRect] = [:]
+    private var multi: Set<String> = []
+
+    static let maxStackDepth = 2   // 맨 앞 카드 뒤로 보이는 카드 수
+    static let stackShift: CGFloat = 20
+
+    init(groups: [AppGroup], bounds: CGSize, expanded: String?) {
+        let cellRects = GridLayout.rects(for: groups.map { $0.windows[0].frame.size }, in: bounds, padding: 90, gap: 56)
+        let expandedValid = groups.contains { $0.id == expanded && $0.windows.count > 1 }
+
+        for (gi, g) in groups.enumerated() {
+            let cell = cellRects[gi]
+            let n = g.windows.count
+            cells[g.id] = cell
+            if n > 1 { multi.insert(g.id) }
+
+            if expandedValid && g.id == expanded {
+                // 펼친 상태: 묶음 주변에 미니 격자
+                let region = Self.expandedRegion(around: cell, count: n, bounds: bounds)
+                let rects = GridLayout.rects(for: g.windows.map { $0.frame.size }, in: region.size, padding: 0, gap: 24)
+                hotAreas[g.id] = region.union(cell).insetBy(dx: -24, dy: -24)
+                for (k, w) in g.windows.enumerated() {
+                    slots.append(TileSlot(
+                        item: w, groupID: g.id,
+                        rect: rects[k].offsetBy(dx: region.minX, dy: region.minY),
+                        z: 1000 + Double(n - k), opacity: 1, depth: 0,
+                        showLabel: true, label: w.title.isEmpty ? w.appName : w.title, badge: nil))
+                }
+            } else {
+                // 접힌 상태: 카드 더미
+                hotAreas[g.id] = cell
+                let dim = expandedValid ? 0.3 : 1.0
+                for (k, w) in g.windows.enumerated() {
+                    let d = min(k, Self.maxStackDepth)
+                    let f = 1 - 0.05 * CGFloat(d)
+                    let size = CGSize(width: cell.width * f, height: cell.height * f)
+                    let center = CGPoint(x: cell.midX, y: cell.midY - CGFloat(d) * Self.stackShift)
+                    slots.append(TileSlot(
+                        item: w, groupID: g.id,
+                        rect: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
+                        z: Double(10 - k), opacity: (k <= Self.maxStackDepth ? 1 : 0) * dim, depth: d,
+                        showLabel: k == 0,
+                        label: n > 1 ? g.appName : (w.title.isEmpty ? w.appName : w.title),
+                        badge: n > 1 ? n : nil))
+                }
+            }
+        }
+    }
+
+    /// 펼친 그룹이 차지할 영역: 묶음 셀 크기 기준으로 √n 격자, 화면 밖으로 나가지 않게 보정
+    private static func expandedRegion(around cell: CGRect, count n: Int, bounds: CGSize) -> CGRect {
+        let margin: CGFloat = 40, gap: CGFloat = 24
+        let cols = Int(ceil(sqrt(Double(n))))
+        let rows = Int(ceil(Double(n) / Double(cols)))
+        var w = CGFloat(cols) * cell.width * 0.95 + CGFloat(cols - 1) * gap
+        var h = CGFloat(rows) * cell.height * 0.95 + CGFloat(rows - 1) * gap
+        w = min(w, bounds.width - margin * 2)
+        h = min(h, bounds.height - margin * 2)
+        let x = min(max(cell.midX - w / 2, margin), bounds.width - margin - w)
+        let y = min(max(cell.midY - h / 2, margin), bounds.height - margin - h)
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    func topSlot(at p: CGPoint) -> TileSlot? {
+        slots.filter { $0.opacity > 0.5 && $0.rect.contains(p) }.max { $0.z < $1.z }
+    }
+
+    /// 포인터 아래에 있는, 창이 2개 이상인 묶음
+    func multiGroup(at p: CGPoint) -> String? {
+        cells.first { multi.contains($0.key) && $0.value.contains(p) }?.key
+    }
+
+    func hotArea(_ id: String) -> CGRect? { hotAreas[id] }
+}
+
+// MARK: - View
+
+struct ExposeView: View {
+    let items: [WindowItem]
+    let onSelect: (WindowItem) -> Void
+    let onDismiss: () -> Void
+
+    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = 120.0
+    @State private var expanded: String?
+    @State private var pending: String?
+    @State private var hovered: CGWindowID?
+    @State private var hoverTask: Task<Void, Never>?
+
+    private static let spring = Animation.spring(response: 0.34, dampingFraction: 0.82)
+
+    var body: some View {
+        GeometryReader { geo in
+            let layout = ExposeLayout(groups: items.groupedByApp(), bounds: geo.size, expanded: expanded)
+            ZStack(alignment: .topLeading) {
+                ForEach(layout.slots) { slot in
+                    TileView(slot: slot, highlighted: slot.id == hovered && slot.opacity > 0.5)
+                        .frame(width: slot.rect.width, height: slot.rect.height)
+                        .position(x: slot.rect.midX, y: slot.rect.midY)
+                        .opacity(slot.opacity)
+                        .zIndex(slot.z)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): hover(at: p, layout)
+                case .ended: hover(at: nil, layout)
+                }
+            }
+            .gesture(SpatialTapGesture().onEnded { tap(at: $0.location, layout) })
+        }
+    }
+
+    private func hover(at p: CGPoint?, _ layout: ExposeLayout) {
+        hovered = p.flatMap { layout.topSlot(at: $0)?.id }
+
+        // 펼친 영역 안에 있으면 유지
+        if let p, let exp = expanded, layout.hotArea(exp)?.contains(p) == true {
+            hoverTask?.cancel()
+            pending = exp
+            return
+        }
+
+        let target = p.flatMap { layout.multiGroup(at: $0) }
+        guard target != pending else { return }
+        pending = target
+        hoverTask?.cancel()
+        let delay = target == nil ? 90.0 : hoverDelayMs   // 접기는 짧게, 펼치기는 설정값
+        hoverTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(delay)))
+            guard !Task.isCancelled else { return }
+            withAnimation(Self.spring) { expanded = target }
+        }
+    }
+
+    private func tap(at p: CGPoint, _ layout: ExposeLayout) {
+        guard let slot = layout.topSlot(at: p) else { onDismiss(); return }
+        onSelect(slot.item)
+    }
+}
+
+struct TileView: View {
+    let slot: TileSlot
+    let highlighted: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            thumbnail
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
+                .shadow(color: .black.opacity(0.4), radius: highlighted ? 18 : 10, y: 4)
+                .brightness(slot.depth > 0 ? -0.15 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 6) {
+                if let icon = slot.item.appIcon {
+                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                }
+                Text(slot.label).lineLimit(1).truncationMode(.middle)
+                if let badge = slot.badge {
+                    Text("\(badge)")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.accentColor))
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(.black.opacity(highlighted ? 0.55 : 0.3)))
+            .frame(height: 22)
+            .opacity(slot.showLabel ? 1 : 0)
+        }
+        .scaleEffect(highlighted ? 1.03 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: highlighted)
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let img = slot.item.image {
+            Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
+        } else {
+            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1))
+                .aspectRatio(slot.item.frame.width / max(slot.item.frame.height, 1), contentMode: .fit)
+        }
+    }
+}
