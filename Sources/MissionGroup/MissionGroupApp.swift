@@ -173,6 +173,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
+    @AppStorage(SettingsKey.thumbnailQuality) private var thumbnailQuality = ThumbnailQuality.high.rawValue
+    @AppStorage(SettingsKey.thumbnailCache) private var thumbnailCache = true
+    @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
@@ -253,6 +256,24 @@ struct SettingsView: View {
                     }
                 }
                 Text("묶인 그룹 위에 마우스를 이만큼 올려두면 펼쳐집니다. 0이면 즉시 펼쳐지고, 늘리면 마우스로 지나가기만 할 때 실수로 펼쳐지는 걸 막아줍니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("썸네일 화질", selection: $thumbnailQuality) {
+                    ForEach(ThumbnailQuality.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                Text("낮출수록 썸네일이 빨리 채워지는 대신 흐려집니다. 창이 많을 때 효과가 큽니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("열고 닫는 페이드: \(Int(fadeMs))ms") {
+                    HStack {
+                        Slider(value: $fadeMs, in: 0...300, step: 10)
+                        Button("기본값") { fadeMs = SettingsKey.defaultFadeMs }
+                            .disabled(fadeMs == SettingsKey.defaultFadeMs)
+                    }
+                }
+                Text("0이면 페이드 없이 바로 나타나고 사라집니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("이전 썸네일 먼저 보여주기", isOn: $thumbnailCache)
+                Text("닫을 때 썸네일을 작게 남겨 두었다가, 다음에 열 때 새 캡처가 끝날 때까지 먼저 보여줍니다. 그사이 창 내용이 바뀌었으면 잠깐 이전 화면이 보일 수 있습니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

@@ -22,48 +22,52 @@ enum WindowCatalog {
     /// 앱 시작 직후 ScreenCaptureKit 연결을 미리 맺어 둔다 (첫 창 보기 지연 감소)
     static func warmUp() async {
         guard hasScreenCapturePermission else { return }
+        _ = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)  // 첫 호출만 ~70ms
         _ = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     }
 
-    /// 현재 Space에 보이는 일반 창 목록 (썸네일 없음, 빠름). 캡처용 SCWindow도 함께 돌려준다.
-    static func list() async throws -> [(item: WindowItem, window: SCWindow)] {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        // 앞→뒤 순서는 CGWindowList 기준
-        let order: [CGWindowID: Int] = {
-            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [:] }
-            var m: [CGWindowID: Int] = [:]
-            for (i, info) in list.enumerated() {
-                if let n = info[kCGWindowNumber as String] as? CGWindowID { m[n] = i }
-            }
-            return m
-        }()
+    private static let excludedBundles: Set<String> = ["com.apple.dock", "com.apple.WindowManager"]
 
-        var icons: [pid_t: NSImage?] = [:]
-        return content.windows.compactMap { w -> (item: WindowItem, window: SCWindow)? in
-            guard let app = w.owningApplication,
-                  w.windowLayer == 0, w.isOnScreen,
-                  w.frame.width >= 80, w.frame.height >= 60,
-                  app.bundleIdentifier != "com.apple.dock",
-                  app.bundleIdentifier != "com.apple.WindowManager"
-            else { return nil }
-            let pid = app.processID
-            if icons[pid] == nil { icons[pid] = NSRunningApplication(processIdentifier: pid)?.icon }
-            let item = WindowItem(
-                id: w.windowID,
-                title: w.title ?? "",
-                appName: app.applicationName,
-                bundleID: app.bundleIdentifier,
-                pid: pid,
-                frame: w.frame,
-                zIndex: order[w.windowID] ?? Int.max,
-                appIcon: icons[pid] ?? nil,
-                image: nil
-            )
-            return (item, w)
+    /// 현재 Space에 보이는 일반 창 목록 (썸네일 없음). CGWindowList로 동기 조회라 수 ms 안에 끝난다.
+    /// 결과는 앞 → 뒤 순서.
+    static func quickList() -> [WindowItem] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var apps: [pid_t: (name: String, bundle: String, icon: NSImage?)] = [:]
+        var result: [WindowItem] = []
+        for (i, info) in list.enumerated() {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let bd = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bd),
+                  frame.width >= 80, frame.height >= 60,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0
+            else { continue }
+            if apps[pid] == nil {
+                let ra = NSRunningApplication(processIdentifier: pid)
+                apps[pid] = (ra?.localizedName ?? info[kCGWindowOwnerName as String] as? String ?? "",
+                             ra?.bundleIdentifier ?? "", ra?.icon)
+            }
+            let app = apps[pid]!
+            guard !excludedBundles.contains(app.bundle) else { continue }
+            result.append(WindowItem(
+                id: id,
+                title: info[kCGWindowName as String] as? String ?? "",
+                appName: app.name, bundleID: app.bundle, pid: pid,
+                frame: frame, zIndex: i, appIcon: app.icon, image: nil))
         }
-        .sorted { $0.item.zIndex < $1.item.zIndex }
+        return result
     }
 
+    /// 캡처에 쓸 SCWindow (창 번호 → SCWindow)
+    static func shareableWindows() async throws -> [CGWindowID: SCWindow] {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        var m: [CGWindowID: SCWindow] = [:]
+        for w in content.windows where w.isOnScreen && w.windowLayer == 0 { m[w.windowID] = w }
+        return m
+    }
+
+    /// maxSide: 썸네일 긴 변의 최대 픽셀 수
     static func capture(_ window: SCWindow, maxSide: CGFloat = 900) async throws -> CGImage {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()

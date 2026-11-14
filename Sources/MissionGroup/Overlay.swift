@@ -11,6 +11,9 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var generation = 0
     var onClose: () -> Void = {}
     private var loadTask: Task<Void, Never>?
+    /// 닫을 때 남겨 두는 작은 썸네일. 다음에 열 때 새 캡처가 올 때까지 먼저 보여준다.
+    private var thumbCache: [CGWindowID: CGImage] = [:]
+    private static let cacheSide: CGFloat = 200
 
     func reload() {
         guard WindowCatalog.hasScreenCapturePermission else {
@@ -20,42 +23,122 @@ final class OverlayModel: ObservableObject {
         }
         generation += 1
         let gen = generation
-        state = .loading
         loadTask?.cancel()
-        loadTask = Task { [weak self] in
-            do {
-                // 1) 창 목록만 먼저 받아 바로 배치 → 썸네일 자리 표시
-                let entries = try await WindowCatalog.list()
-                guard let self, gen == self.generation else { return }
-                self.state = .ready(entries.map(\.item))
+        pendingImages = [:]
 
-                // 2) 썸네일은 병렬로 캡처해서 도착하는 대로 채운다
-                await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
-                    for e in entries {
-                        let window = e.window, id = e.item.id
-                        group.addTask { (id, try? await WindowCatalog.capture(window)) }
-                    }
-                    for await (id, img) in group {
-                        guard gen == self.generation, !Task.isCancelled else { group.cancelAll(); return }
-                        guard let img, case .ready(var items) = self.state,
-                              let i = items.firstIndex(where: { $0.id == id }) else { continue }
-                        items[i].image = img
-                        self.state = .ready(items)
-                    }
+        // 1) 창 목록은 동기로 바로 → 패널이 뜨는 첫 프레임부터 타일 배치
+        var items = WindowCatalog.quickList()
+        if UserDefaults.standard.bool(forKey: SettingsKey.thumbnailCache) {
+            for i in items.indices { items[i].image = thumbCache[items[i].id] }
+        }
+        // 지금 없는 창의 캐시는 버림
+        let ids = Set(items.map(\.id))
+        thumbCache = thumbCache.filter { ids.contains($0.key) }
+        state = .ready(items)
+        let sides = Self.thumbnailSides(for: items)
+
+        // 2) 썸네일은 앞쪽 창부터 병렬 캡처, 도착하는 대로 프레임 단위로 묶어서 반영
+        loadTask = Task { [weak self] in
+            guard let sc = try? await WindowCatalog.shareableWindows() else { return }
+            guard let self, gen == self.generation else { return }
+            // ScreenCaptureKit이 보이지 않는 창으로 판단한 것은 제외
+            if case .ready(let cur) = self.state {
+                let kept = cur.filter { sc[$0.id] != nil }
+                if kept.count != cur.count { self.state = .ready(kept) }
+            }
+            let targets = items.compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? 900) } }
+
+            await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
+                var next = 0
+                func addNext() {
+                    guard next < targets.count else { return }
+                    let t = targets[next]; next += 1
+                    group.addTask { (t.id, try? await WindowCatalog.capture(t.window, maxSide: t.side)) }
                 }
-            } catch {
-                guard let self, gen == self.generation else { return }
-                self.state = .failed(error.localizedDescription)
+                for _ in 0..<Self.maxConcurrentCaptures { addNext() }
+                for await (id, img) in group {
+                    guard gen == self.generation, !Task.isCancelled else { group.cancelAll(); return }
+                    addNext()
+                    if let img { self.enqueue(id, img, gen: gen) }
+                }
             }
         }
     }
 
+    private static let maxConcurrentCaptures = 8
+    private var pendingImages: [CGWindowID: CGImage] = [:]
+    private var flushScheduled = false
+
+    private func enqueue(_ id: CGWindowID, _ img: CGImage, gen: Int) {
+        pendingImages[id] = img
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.flushScheduled = false
+                guard gen == self.generation, case .ready(var items) = self.state else { return }
+                for i in items.indices { if let img = self.pendingImages[items[i].id] { items[i].image = img } }
+                self.pendingImages = [:]
+                self.state = .ready(items)
+            }
+        }
+    }
+
+    /// 화면에 그려질 타일 크기(픽셀)에 맞춰 캡처 해상도를 정한다. 필요 이상으로 크게 찍지 않도록.
+    private static func thumbnailSides(for items: [WindowItem]) -> [CGWindowID: CGFloat] {
+        var out: [CGWindowID: CGFloat] = [:]
+        let quality = ThumbnailQuality.current.scale
+        for screen in NSScreen.screens {
+            let b = screen.cgBounds
+            let groups = items.filter { b.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }.groupedByApp()
+            let cells = GridLayout.rects(for: groups.map { $0.windows[0].frame.size }, in: screen.frame.size, padding: 90, gap: 56)
+            for (g, cell) in zip(groups, cells) {
+                let side = max(160, ceil(min(900, max(cell.width, cell.height) * screen.backingScaleFactor) * quality))
+                for w in g.windows { out[w.id] = side }
+            }
+        }
+        return out
+    }
+
     /// 닫힌 뒤 썸네일을 메모리에서 비운다 (다음에 열 때 어차피 새로 캡처)
     func clear() {
+        if UserDefaults.standard.bool(forKey: SettingsKey.thumbnailCache), case .ready(let items) = state {
+            let shots = items.compactMap { i in i.image.map { (i.id, $0) } }
+            thumbCache = [:]
+            let side = Self.cacheSide
+            Task.detached(priority: .utility) {
+                var small: [CGWindowID: CGImage] = [:]
+                for (id, img) in shots { if let s = Self.downscale(img, maxSide: side) { small[id] = s } }
+                let done = small
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    // 그사이 다시 열어 새로 찍은 게 있으면 그걸 우선
+                    for (id, s) in done where self.thumbCache[id] == nil { self.thumbCache[id] = s }
+                }
+            }
+        } else {
+            thumbCache = [:]
+        }
         loadTask?.cancel()
         loadTask = nil
         generation += 1   // 진행 중이던 캡처 결과가 늦게 도착해도 무시
+        pendingImages = [:]
         state = .loading
+    }
+
+    nonisolated private static func downscale(_ img: CGImage, maxSide: CGFloat) -> CGImage? {
+        let w = CGFloat(img.width), h = CGFloat(img.height)
+        let f = min(1, maxSide / max(w, h))
+        if f >= 1 { return img }
+        let W = max(1, Int(w * f)), H = max(1, Int(h * f))
+        guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: W, height: H))
+        return ctx.makeImage()
     }
 
     func activate(_ item: WindowItem) {
@@ -125,7 +208,7 @@ final class OverlayController {
         }
         if !active.contains(where: { $0.isKeyWindow }) { active.first?.makeKeyAndOrderFront(nil) }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.15
+            ctx.duration = UserDefaults.standard.double(forKey: SettingsKey.fadeMs) / 1000
             active.forEach { $0.animator().alphaValue = 1 }
         }
 
@@ -142,7 +225,7 @@ final class OverlayController {
         shown = false
         let closing = panels.values.filter { $0.isVisible }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = UserDefaults.standard.double(forKey: SettingsKey.fadeMs) / 1000
             closing.forEach { $0.animator().alphaValue = 0 }
         }) { [weak self] in
             MainActor.assumeIsolated {
