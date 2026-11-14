@@ -23,9 +23,9 @@ final class OverlayModel: ObservableObject {
     }
 
     func activate(_ item: WindowItem) {
-        if !WindowActivator.isTrusted { WindowActivator.requestTrust() }
         onClose()
         WindowActivator.focus(item)
+        if !WindowActivator.isTrusted { PermissionGuide.shared.show() }
     }
 }
 
@@ -53,6 +53,11 @@ final class OverlayController {
 
     func show() {
         guard !isVisible else { return }
+        // 화면 기록 권한이 없으면 빈 화면 대신 안내 창
+        guard WindowCatalog.hasScreenCapturePermission else {
+            PermissionGuide.shared.show()
+            return
+        }
         panels.forEach { $0.orderOut(nil) }
         panels = []
 
