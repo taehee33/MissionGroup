@@ -4,6 +4,8 @@ import Foundation
 /// 내부적으로 `com.apple.dock expose-group-apps` 키를 읽고 쓴 뒤 Dock을 재시작한다.
 @MainActor
 final class DockGrouping: ObservableObject {
+    static let shared = DockGrouping()
+
     @Published private(set) var isEnabled: Bool = false
     @Published private(set) var lastError: String?
 
