@@ -122,7 +122,7 @@ struct ExposeView: View {
     let onSelect: (WindowItem) -> Void
     let onDismiss: () -> Void
 
-    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = 120.0
+    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @State private var expanded: String?
     @State private var pending: String?
     @State private var hovered: CGWindowID?
