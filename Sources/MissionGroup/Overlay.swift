@@ -128,12 +128,18 @@ struct OverlayView: View {
     let displayBounds: CGRect
     let isPrimary: Bool
     @AppStorage(SettingsKey.blurBackground) private var blur = true
+    @AppStorage(SettingsKey.blurAmount) private var blurAmount = 1.0
 
     var body: some View {
         ZStack {
             Group {
                 if blur {
-                    VisualEffectBackground().overlay(Color.black.opacity(0.25))
+                    // 블러 레이어의 투명도로 강도 조절 (0 = 블러 없음, 1 = 최대)
+                    ZStack {
+                        Color.black.opacity(0.35 * (1 - blurAmount))
+                        VisualEffectBackground().opacity(blurAmount)
+                        Color.black.opacity(0.25)
+                    }
                 } else {
                     Color.black.opacity(0.55)
                 }

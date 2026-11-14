@@ -26,6 +26,7 @@ enum SettingsKey {
     static let gestureFingers = "trigger.gesture.fingers"
     static let hoverDelayMs = "overlay.hoverDelayMs"
     static let blurBackground = "overlay.blurBackground"
+    static let blurAmount = "overlay.blurAmount"          // 0.0 ~ 1.0
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -39,6 +40,7 @@ enum SettingsKey {
             gestureFingers: 4,
             hoverDelayMs: 120.0,
             blurBackground: true,
+            blurAmount: 1.0,
         ])
     }
 }
