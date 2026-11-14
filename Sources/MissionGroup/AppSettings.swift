@@ -55,8 +55,13 @@ enum KeyFormatter {
         return m
     }
 
+    /// 맥북에서 fn + 키로 입력되는 키들 → fn을 붙여 원래 키 모양으로 표시
+    static let fnKeys: [Int: String] = [
+        kVK_PageUp: "↑", kVK_PageDown: "↓", kVK_Home: "←", kVK_End: "→", kVK_ForwardDelete: "⌫",
+    ]
+
     static func display(keyCode: Int, carbonModifiers m: Int, characters: String?) -> String {
-        var s = ""
+        var s = fnKeys[keyCode] != nil ? "fn" : ""
         if m & controlKey != 0 { s += "⌃" }
         if m & optionKey != 0 { s += "⌥" }
         if m & shiftKey != 0 { s += "⇧" }
@@ -65,7 +70,7 @@ enum KeyFormatter {
     }
 
     static func keyName(keyCode: Int, characters: String?) -> String {
-        if let name = special[keyCode] { return name }
+        if let name = fnKeys[keyCode] ?? special[keyCode] { return name }
         // 화살표·기능키 등은 비공개 영역 문자(U+F700~)로 와서 "?"로 보이므로 걸러냄
         if let c = characters, let u = c.unicodeScalars.first,
            !(0xE000...0xF8FF).contains(u.value), !CharacterSet.controlCharacters.contains(u),
@@ -80,8 +85,7 @@ enum KeyFormatter {
             kVK_Space: "Space", kVK_Tab: "⇥", kVK_Return: "↩", kVK_Escape: "⎋",
             kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
             kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
-            kVK_PageUp: "Page Up", kVK_PageDown: "Page Down", kVK_Home: "Home", kVK_End: "End",
-            kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+            kVK_Delete: "⌫",
         ]
 }
 
