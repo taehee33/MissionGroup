@@ -29,5 +29,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Apple Development 인증서가 있으면 그걸로 서명 → 재빌드해도 화면 기록/손쉬운 사용 권한 유지.
+# 없으면 ad-hoc 서명(재빌드마다 권한을 다시 허용해야 함). SIGN_IDENTITY 환경변수로 지정 가능.
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
+codesign --force --sign "${IDENTITY:--}" "$APP"
 echo "Built $APP"
