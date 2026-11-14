@@ -5,25 +5,53 @@ import Carbon
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey?
+    private var hotKeySpec: (code: Int, mods: Int)?
+    private lazy var hotCorner = HotCornerMonitor { OverlayController.shared.toggle() }
+    private lazy var swipe = ThreeFingerSwipeMonitor(
+        onUp: { MainActor.assumeIsolated { OverlayController.shared.show() } },
+        onDown: { MainActor.assumeIsolated { OverlayController.shared.close() } }
+    )
     private var defaultsObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: [SettingsKey.hotkeyEnabled: true])
-        syncHotKey()
+        SettingsKey.registerDefaults()
+        syncTriggers()
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.syncHotKey() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.syncTriggers() } }
     }
 
-    /// 설정의 "단축키" 토글에 맞춰 ⌃⌥↑ 등록/해제
-    private func syncHotKey() {
-        let enabled = UserDefaults.standard.bool(forKey: SettingsKey.hotkeyEnabled)
-        if enabled, hotKey == nil {
-            hotKey = HotKey(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey)) {
-                MainActor.assumeIsolated { OverlayController.shared.toggle() }
+    /// 설정 값에 맞춰 단축키 / 핫코너 / 제스처를 켜고 끈다
+    private func syncTriggers() {
+        let d = UserDefaults.standard
+
+        // 단축키
+        let spec = (code: d.integer(forKey: SettingsKey.hotkeyKeyCode), mods: d.integer(forKey: SettingsKey.hotkeyModifiers))
+        if d.bool(forKey: SettingsKey.hotkeyEnabled) {
+            if hotKey == nil || hotKeySpec?.code != spec.code || hotKeySpec?.mods != spec.mods {
+                hotKey = nil
+                hotKey = HotKey(keyCode: UInt32(spec.code), modifiers: UInt32(spec.mods)) {
+                    MainActor.assumeIsolated { OverlayController.shared.toggle() }
+                }
+                hotKeySpec = spec
             }
-        } else if !enabled, hotKey != nil {
+        } else {
             hotKey = nil
+            hotKeySpec = nil
+        }
+
+        // 핫코너
+        if d.bool(forKey: SettingsKey.hotCornerEnabled) {
+            hotCorner.start(corner: HotCorner(rawValue: d.string(forKey: SettingsKey.hotCorner) ?? "") ?? .topLeft)
+        } else {
+            hotCorner.stop()
+        }
+
+        // 세 손가락 쓸기
+        if d.bool(forKey: SettingsKey.gestureEnabled) {
+            if !swipe.isRunning { swipe.start() }
+        } else if swipe.isRunning {
+            swipe.stop()
         }
     }
 }
@@ -47,6 +75,7 @@ struct MissionGroupApp: App {
 
 struct MenuContent: View {
     @ObservedObject var dock: DockGrouping
+    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃⌥↑"
 
     var body: some View {
         Toggle("응용 프로그램별로 윈도우 그룹 생성", isOn: Binding(
@@ -61,7 +90,7 @@ struct MenuContent: View {
 
         Divider()
 
-        Button("창 보기 (⌃⌥↑)") { OverlayController.shared.show() }
+        Button("창 보기 (\(hotkeyDisplay))") { OverlayController.shared.show() }
 
         Divider()
 
@@ -80,13 +109,15 @@ struct SettingsView: View {
     @ObservedObject var dock: DockGrouping
 
     @AppStorage(SettingsKey.hotkeyEnabled) private var hotkeyEnabled = true
-    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃⌥↑"
     @AppStorage(SettingsKey.hotCornerEnabled) private var hotCornerEnabled = false
     @AppStorage(SettingsKey.hotCorner) private var hotCorner = HotCorner.topLeft.rawValue
     @AppStorage(SettingsKey.gestureEnabled) private var gestureEnabled = false
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = 120.0
+    @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
+    @State private var axPermission = WindowActivator.isTrusted
 
     var body: some View {
         Form {
@@ -99,28 +130,49 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("창 보기 실행 방법 (단축키만 지금 동작, 나머지는 M4)") {
+            Section("창 보기 실행 방법") {
                 Toggle("단축키", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
-                    LabeledContent("키 조합", value: hotkeyDisplay)
+                    LabeledContent("키 조합") { HotkeyRecorder() }
                 }
+
                 Toggle("핫코너", isOn: $hotCornerEnabled)
                 if hotCornerEnabled {
                     Picker("모서리", selection: $hotCorner) {
                         ForEach(HotCorner.allCases) { Text($0.label).tag($0.rawValue) }
                     }
-                }
-                Toggle("세 손가락 쓸어올리기 대체", isOn: $gestureEnabled)
-                if gestureEnabled {
-                    Text("시스템 제스처(트랙패드 > 추가 제스처 > Mission Control)를 꺼야 충돌하지 않습니다.")
+                    Text("시스템 핫코너(데스크탑 및 Dock > 핫 코너)에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Toggle("세 손가락 위로 쓸기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
+                if gestureEnabled {
+                    Text("시스템 설정 > 트랙패드 > 추가 제스처 > Mission Control을 꺼야 시스템 화면과 겹치지 않습니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("트랙패드 설정 열기") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
+                    }
                 }
             }
 
-            Section("그룹 펼치기") {
-                LabeledContent("호버 지연: \(Int(hoverDelayMs))ms") {
+            Section("창 보기 화면") {
+                Toggle("뒷배경 블러", isOn: $blurBackground)
+                LabeledContent("그룹 펼치기 지연: \(Int(hoverDelayMs))ms") {
                     Slider(value: $hoverDelayMs, in: 0...400, step: 10)
                 }
+            }
+
+            Section("권한") {
+                PermissionRow(
+                    title: "화면 기록", detail: "창 썸네일 표시에 필요",
+                    granted: screenPermission,
+                    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                ) { WindowCatalog.requestScreenCapturePermission() }
+                PermissionRow(
+                    title: "손쉬운 사용", detail: "클릭한 창을 정확히 앞으로 가져오는 데 필요",
+                    granted: axPermission,
+                    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                ) { WindowActivator.requestTrust() }
             }
 
             Section("일반") {
@@ -136,7 +188,38 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .onAppear { dock.refresh() }
+        .frame(width: 480)
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        dock.refresh()
+        screenPermission = WindowCatalog.hasScreenCapturePermission
+        axPermission = WindowActivator.isTrusted
+    }
+}
+
+struct PermissionRow: View {
+    let title: String
+    let detail: String
+    let granted: Bool
+    let url: String
+    let request: () -> Void
+
+    var body: some View {
+        LabeledContent {
+            if granted {
+                Label("허용됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else {
+                Button("허용하기") {
+                    request()
+                    NSWorkspace.shared.open(URL(string: url)!)
+                }
+            }
+        } label: {
+            Text(title)
+            Text(detail)
+        }
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
+import Carbon
 
-/// 오버레이(직접 만드는 Mission Control)를 띄우는 방법. 여러 개를 동시에 켤 수 있다.
-/// 실제 트리거 동작은 M4에서 구현하고, 지금은 설정 값만 저장한다.
+/// 오버레이(창 보기)를 띄우는 방법. 여러 개를 동시에 켤 수 있다.
 enum HotCorner: String, CaseIterable, Identifiable {
     case topLeft, topRight, bottomLeft, bottomRight
     var id: String { rawValue }
@@ -17,9 +17,93 @@ enum HotCorner: String, CaseIterable, Identifiable {
 
 enum SettingsKey {
     static let hotkeyEnabled = "trigger.hotkey.enabled"
+    static let hotkeyKeyCode = "trigger.hotkey.keyCode"
+    static let hotkeyModifiers = "trigger.hotkey.modifiers"   // Carbon 수식키
     static let hotkeyDisplay = "trigger.hotkey.display"
     static let hotCornerEnabled = "trigger.hotCorner.enabled"
     static let hotCorner = "trigger.hotCorner.corner"
     static let gestureEnabled = "trigger.gesture.enabled"
     static let hoverDelayMs = "overlay.hoverDelayMs"
+    static let blurBackground = "overlay.blurBackground"
+
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            hotkeyEnabled: true,
+            hotkeyKeyCode: kVK_UpArrow,
+            hotkeyModifiers: controlKey | optionKey,
+            hotkeyDisplay: "⌃⌥↑",
+            hotCornerEnabled: false,
+            hotCorner: HotCorner.topLeft.rawValue,
+            gestureEnabled: false,
+            hoverDelayMs: 120.0,
+            blurBackground: true,
+        ])
+    }
+}
+
+// MARK: - Hotkey recorder
+
+enum KeyFormatter {
+    static func carbonModifiers(_ f: NSEvent.ModifierFlags) -> Int {
+        var m = 0
+        if f.contains(.command) { m |= cmdKey }
+        if f.contains(.option) { m |= optionKey }
+        if f.contains(.control) { m |= controlKey }
+        if f.contains(.shift) { m |= shiftKey }
+        return m
+    }
+
+    static func display(keyCode: Int, carbonModifiers m: Int, characters: String?) -> String {
+        var s = ""
+        if m & controlKey != 0 { s += "⌃" }
+        if m & optionKey != 0 { s += "⌥" }
+        if m & shiftKey != 0 { s += "⇧" }
+        if m & cmdKey != 0 { s += "⌘" }
+        let special: [Int: String] = [
+            kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_LeftArrow: "←", kVK_RightArrow: "→",
+            kVK_Space: "Space", kVK_Tab: "⇥", kVK_Return: "↩", kVK_Escape: "⎋",
+            kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
+            kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
+        ]
+        return s + (special[keyCode] ?? (characters ?? "?").uppercased())
+    }
+}
+
+/// 클릭 후 원하는 키 조합을 누르면 저장. ESC = 취소. 수식키가 하나 이상 있어야 한다(F키 제외).
+struct HotkeyRecorder: View {
+    @AppStorage(SettingsKey.hotkeyKeyCode) private var keyCode = kVK_UpArrow
+    @AppStorage(SettingsKey.hotkeyModifiers) private var modifiers = controlKey | optionKey
+    @AppStorage(SettingsKey.hotkeyDisplay) private var display = "⌃⌥↑"
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(recording ? "키 조합을 누르세요…" : display) {
+            recording ? stop() : start()
+        }
+        .frame(minWidth: 140)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let code = Int(e.keyCode)
+            if code == kVK_Escape { stop(); return nil }
+            let mods = KeyFormatter.carbonModifiers(e.modifierFlags)
+            let isFKey = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12].contains(code)
+            guard mods != 0 || isFKey else { NSSound.beep(); return nil }
+            keyCode = code
+            modifiers = mods
+            display = KeyFormatter.display(keyCode: code, carbonModifiers: mods, characters: e.charactersIgnoringModifiers)
+            stop()
+            return nil
+        }
+    }
+
+    private func stop() {
+        recording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
 }
