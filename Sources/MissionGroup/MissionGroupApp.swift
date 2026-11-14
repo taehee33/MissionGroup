@@ -198,7 +198,7 @@ struct SettingsView: View {
                     Text("시스템 설정 > 데스크탑 및 Dock > 핫 코너…에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다. 그 모서리를 '-'로 바꿔 주세요.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("핫코너 설정 열기") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")!)
+                        SystemSettingsOpener.open("x-apple.systempreferences:com.apple.Desktop-Settings.extension")
                     }
                 }
             } header: {
@@ -216,7 +216,7 @@ struct SettingsView: View {
                     Text("시스템 설정 > 트랙패드 > 추가 제스처 > Mission Control이 같은 손가락 수로 켜져 있으면 둘 다 실행됩니다. 끄거나 다른 손가락 수로 바꿔 주세요.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("트랙패드 설정 열기") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
+                        SystemSettingsOpener.open("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
                     }
                 }
             } header: {
@@ -300,7 +300,7 @@ struct PermissionRow: View {
             } else {
                 Button("허용하기") {
                     request()
-                    NSWorkspace.shared.open(URL(string: url)!)
+                    SystemSettingsOpener.open(url)
                 }
             }
         } label: {

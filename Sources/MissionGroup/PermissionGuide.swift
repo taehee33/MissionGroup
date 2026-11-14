@@ -98,7 +98,7 @@ struct PermissionGuideView: View {
         }
     }
 
-    private func open(_ url: String) { NSWorkspace.shared.open(URL(string: url)!) }
+    private func open(_ url: String) { SystemSettingsOpener.open(url) }
 }
 
 private struct StepRow: View {
