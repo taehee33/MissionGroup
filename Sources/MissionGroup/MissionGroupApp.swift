@@ -29,10 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsKey.registerDefaults()
-        // 예전 버전에서 저장된 깨진 표시 문자열 복구
+        // 특수키는 표시 문자열을 현재 규칙으로 다시 계산 (예전 버전의 "?"·"Page Up" 표시 정리)
         let d = UserDefaults.standard
-        if let shown = d.string(forKey: SettingsKey.hotkeyDisplay),
-           shown.unicodeScalars.contains(where: { (0xE000...0xF8FF).contains($0.value) }) {
+        let code = d.integer(forKey: SettingsKey.hotkeyKeyCode)
+        if KeyFormatter.fnKeys[code] != nil || KeyFormatter.special[code] != nil {
             d.set(KeyFormatter.display(keyCode: d.integer(forKey: SettingsKey.hotkeyKeyCode),
                                        carbonModifiers: d.integer(forKey: SettingsKey.hotkeyModifiers),
                                        characters: nil), forKey: SettingsKey.hotkeyDisplay)
