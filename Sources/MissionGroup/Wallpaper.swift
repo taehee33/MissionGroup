@@ -1,0 +1,58 @@
+import AppKit
+import ScreenCaptureKit
+
+/// 미션 컨트롤처럼 창 뒤에 보여줄 바탕화면 그림. 화면마다 한 장씩 미리 찍어 둔다.
+/// (다이내믹·에어리얼 배경화면도 지금 보이는 모습 그대로 나오도록 파일이 아니라 배경화면 창을 캡처)
+@MainActor
+enum Wallpaper {
+    private(set) static var images: [CGDirectDisplayID: CGImage] = [:]
+    private static var refreshing = false
+    private static var screenObserver: NSObjectProtocol?
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: SettingsKey.showWallpaper) }
+
+    /// 시작 시 한 번. 이후 모니터 구성이 바뀌면 다시 찍는다.
+    static func start() {
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { _ in MainActor.assumeIsolated { refresh() } }
+        }
+        refresh()
+    }
+
+    /// 창 보기가 닫혀 있을 때 백그라운드에서 다시 찍는다 (열 때는 애니메이션을 방해하지 않도록 찍지 않음)
+    static func refresh() {
+        guard enabled, !refreshing, WindowCatalog.hasScreenCapturePermission else { return }
+        refreshing = true
+        Task.detached(priority: .utility) {
+            let shots = await capture()
+            await MainActor.run {
+                // 분리된 모니터는 빼고 새로 찍은 것으로 교체
+                images = shots
+                refreshing = false
+            }
+        }
+    }
+
+    nonisolated private static func capture() async -> [CGDirectDisplayID: CGImage] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [:] }
+        // 바탕화면 그림 창은 바탕화면 아이콘보다 아래 층에 있다 (아이콘은 빼고 그림만)
+        let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+        var out: [CGDirectDisplayID: CGImage] = [:]
+        for d in content.displays {
+            let wins = content.windows.filter { $0.windowLayer < iconLevel && $0.frame.intersects(d.frame) }
+            guard !wins.isEmpty else { continue }
+            let config = SCStreamConfiguration()
+            // 포인트 해상도로 (메모리 절약. 어둡게 깔리는 배경이라 충분)
+            config.width = d.width
+            config.height = d.height
+            config.showsCursor = false
+            if let img = try? await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(display: d, including: wins), configuration: config) {
+                out[d.displayID] = img
+            }
+        }
+        return out
+    }
+}

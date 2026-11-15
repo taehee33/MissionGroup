@@ -34,10 +34,12 @@ enum WindowCatalog {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         var apps: [pid_t: (name: String, bundle: String, icon: NSImage?)] = [:]
         var result: [WindowItem] = []
+        // 우리 앱 창(설정 등)은 ScreenCaptureKit이 찍지 못해 나중에 목록에서 빠지며 배치가 바뀌므로 처음부터 제외
+        let myPID = ProcessInfo.processInfo.processIdentifier
         for (i, info) in list.enumerated() {
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != myPID,
                   let bd = info[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bd),
                   frame.width >= 80, frame.height >= 60,
