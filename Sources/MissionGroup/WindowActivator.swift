@@ -14,6 +14,41 @@ enum WindowActivator {
         _ = AXIsProcessTrustedWithOptions(opts)
     }
 
+    /// 우리 앱 창은 AppKit이라 메인에서, 다른 앱 창의 AX 올리기는 느릴 수 있어 백그라운드에서.
+    /// 앱 활성화는 메인에서 우리 활성 상태를 명시적으로 넘겨준 뒤(yieldActivation) 요청한다.
+    /// (그냥 activate만 하면 macOS 14+ 협조적 활성화에서 전환이 늦거나 애매하게 끝나,
+    ///  오버레이를 치울 때 우리 앱이 아직 활성 상태라 설정 창이 대신 맨 앞으로 튀어나왔다)
+    static func focusInBackground(_ item: WindowItem) {
+        if item.pid == ProcessInfo.processInfo.processIdentifier {
+            DispatchQueue.main.async { focus(item) }
+            return
+        }
+        guard let app = NSRunningApplication(processIdentifier: item.pid) else { return }
+        guard isTrusted else {
+            DispatchQueue.main.async { NSApp.yieldActivation(to: app); app.activate() }
+            return
+        }
+        DispatchQueue.global(qos: .userInteractive).async {
+            let axApp = AXUIElementCreateApplication(item.pid)
+            let window = findWindow(in: axApp, matching: item)
+            if let window {
+                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            }
+            DispatchQueue.main.async {
+                NSApp.yieldActivation(to: app)
+                app.activate()
+                // 일부 앱은 활성화 후 다른 창이 다시 올라오므로 한 번 더 raise
+                if let window {
+                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) {
+                        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    }
+                }
+            }
+        }
+    }
+
     static func focus(_ item: WindowItem) {
         // 우리 앱 창(설정 등)은 AppKit으로 직접
         if item.pid == ProcessInfo.processInfo.processIdentifier {

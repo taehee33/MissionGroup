@@ -30,16 +30,15 @@ enum WindowCatalog {
 
     /// 현재 Space에 보이는 일반 창 목록 (썸네일 없음). CGWindowList로 동기 조회라 수 ms 안에 끝난다.
     /// 결과는 앞 → 뒤 순서.
-    static func quickList() -> [WindowItem] {
+    @MainActor static func quickList() -> [WindowItem] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         var apps: [pid_t: (name: String, bundle: String, icon: NSImage?)] = [:]
         var result: [WindowItem] = []
-        // 우리 앱 창(설정 등)은 ScreenCaptureKit이 찍지 못해 나중에 목록에서 빠지며 배치가 바뀌므로 처음부터 제외
         let myPID = ProcessInfo.processInfo.processIdentifier
         for (i, info) in list.enumerated() {
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != myPID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
                   let bd = info[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bd),
                   frame.width >= 80, frame.height >= 60,
@@ -52,13 +51,30 @@ enum WindowCatalog {
             }
             let app = apps[pid]!
             guard !excludedBundles.contains(app.bundle) else { continue }
+            // 우리 앱 창(설정 등)은 ScreenCaptureKit이 찍지 못하므로 AppKit으로 바로 그린다
+            var image: CGImage?
+            if pid == myPID {
+                guard let w = NSApp.windows.first(where: { $0.windowNumber == Int(id) }),
+                      w.isVisible, w.level == .normal else { continue }
+                image = snapshot(of: w)
+            }
             result.append(WindowItem(
                 id: id,
                 title: info[kCGWindowName as String] as? String ?? "",
                 appName: app.name, bundleID: app.bundle, pid: pid,
-                frame: frame, zIndex: i, appIcon: app.icon, image: nil))
+                frame: frame, zIndex: i, appIcon: app.icon, image: image))
         }
         return result
+    }
+
+    /// 우리 앱 창을 제목 막대까지 포함해 그림으로
+    @MainActor static func snapshot(of window: NSWindow) -> CGImage? {
+        guard let view = window.contentView?.superview ?? window.contentView else { return nil }
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0,
+              let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        view.cacheDisplay(in: bounds, to: rep)
+        return rep.cgImage
     }
 
     /// 캡처에 쓸 SCWindow (창 번호 → SCWindow)
@@ -79,6 +95,47 @@ enum WindowCatalog {
         config.height = max(1, Int(window.frame.height * scale * fit))
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return opaque(img) ?? img
+    }
+
+    /// 반투명(비브런시) 배경 창은 캡처하면 그 부분이 투명하게 찍힌다. 실제 화면에선 WindowServer가 뒤를 흐려
+    /// 불투명해 보이지만, 썸네일은 뒤에 깔린 다른 타일이 비쳐 보여 넘겨받기 순간 깜빡였다(녹화로 확인).
+    /// → 창 평균색 위에 합성해 불투명하게 만든다. 둥근 모서리 바깥(거의 투명)은 그대로 둔다.
+    nonisolated static func opaque(_ img: CGImage) -> CGImage? {
+        let w = img.width, h = img.height
+        guard w > 0, h > 0 else { return nil }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let made: CGImage? = px.withUnsafeMutableBytes { raw -> CGImage? in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: w * 4, space: space, bitmapInfo: info) else { return nil }
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let p = raw.bindMemory(to: UInt8.self)
+            // 평균색 (premultiplied 합 / 알파 합)
+            var sr = 0, sg = 0, sb = 0, sa = 0
+            var i = 0
+            let step = max(1, (w * h) / 40_000) * 4
+            while i < p.count { sr += Int(p[i]); sg += Int(p[i+1]); sb += Int(p[i+2]); sa += Int(p[i+3]); i += step }
+            guard sa > 0 else { return nil }
+            let ar = sr * 255 / sa, ag = sg * 255 / sa, ab = sb * 255 / sa
+            // 불투명도 a → 덮개 c = min(1, 4a). 결과 = 원본(premul) + 평균색 × (c − a)
+            i = 0
+            while i < p.count {
+                let a = Int(p[i+3])
+                if a < 255 && a > 0 {
+                    let c = min(255, a * 4)
+                    let k = c - a
+                    p[i]   = UInt8(min(255, Int(p[i])   + ar * k / 255))
+                    p[i+1] = UInt8(min(255, Int(p[i+1]) + ag * k / 255))
+                    p[i+2] = UInt8(min(255, Int(p[i+2]) + ab * k / 255))
+                    p[i+3] = UInt8(c)
+                }
+                i += 4
+            }
+            return ctx.makeImage()
+        }
+        return made
     }
 }
