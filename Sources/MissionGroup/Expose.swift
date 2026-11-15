@@ -119,6 +119,15 @@ struct ExposeLayout {
 
 struct ExposeView: View {
     let items: [WindowItem]
+    /// 이 화면의 전역 좌표 원점 (창 실제 위치 → 패널 좌표 변환용)
+    let origin: CGPoint
+    /// false면 타일을 실제 창 위치·크기에 그린다 (열고 닫을 때 움직임의 시작/끝)
+    let settled: Bool
+    /// 날아가는 타일의 불투명도 (출발·도착 순간에만 짧게 0 → 밑의 진짜 창이 보임)
+    let tilesOpaque: Bool
+    /// 열고 닫는 움직임 중 (호버·클릭 무시)
+    let moving: Bool
+    let selectedID: CGWindowID?
     let onSelect: (WindowItem) -> Void
     let onDismiss: () -> Void
 
@@ -135,11 +144,20 @@ struct ExposeView: View {
             let layout = ExposeLayout(groups: items.groupedByApp(), bounds: geo.size, expanded: expanded)
             ZStack(alignment: .topLeading) {
                 ForEach(layout.slots) { slot in
-                    TileView(slot: slot, highlighted: slot.id == hovered && slot.opacity > 0.5)
+                    // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
+                    let fly = !settled && slot.item.image != nil
+                    let m = fly ? Self.motion(slot, origin: origin) : .identity
+                    TileView(slot: slot, highlighted: settled && slot.id == hovered && slot.opacity > 0.5,
+                             chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
+                        // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
                         .frame(width: slot.rect.width, height: slot.rect.height)
+                        .scaleEffect(m.scale)
+                        .offset(m.offset)
                         .position(x: slot.rect.midX, y: slot.rect.midY)
-                        .opacity(slot.opacity)
-                        .zIndex(slot.z)
+                        .opacity(settled ? slot.opacity : (slot.item.image != nil ? 1 : 0))
+                        // 두 투명도는 따로 애니메이션 (이동 곡선 / 짧은 넘겨받기)
+                        .opacity(slot.item.image == nil || tilesOpaque ? 1 : 0)
+                        .zIndex(zIndex(for: slot))
                         .allowsHitTesting(false)
                 }
             }
@@ -155,7 +173,37 @@ struct ExposeView: View {
         }
     }
 
+    struct Motion {
+        var scale: CGFloat
+        var offset: CGSize
+        static let identity = Motion(scale: 1, offset: .zero)
+    }
+
+    /// 격자 칸 안의 썸네일이 실제 창 자리·크기에 정확히 겹치도록 하는 변환
+    static func motion(_ slot: TileSlot, origin: CGPoint) -> Motion {
+        let cell = slot.rect
+        let real = slot.item.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+        // TileView 안에서 썸네일이 실제로 그려지는 영역 (아래 라벨 30pt 제외, aspect fit, 가운데)
+        let availW = cell.width, availH = max(cell.height - TileView.labelArea, 1)
+        let aspect = real.width / max(real.height, 1)
+        let tw = min(availW, availH * aspect)
+        let thumbCenter = CGPoint(x: cell.midX, y: cell.minY + availH / 2)
+        let s = real.width / max(tw, 1)
+        // scaleEffect는 칸 중심 기준이므로 썸네일 중심이 실제 창 중심에 오도록 보정
+        let dx = real.midX - cell.midX - s * (thumbCenter.x - cell.midX)
+        let dy = real.midY - cell.midY - s * (thumbCenter.y - cell.midY)
+        return Motion(scale: s, offset: CGSize(width: dx, height: dy))
+    }
+
+    /// 제자리에 있을 땐 실제 창 겹침 순서, 고른 창은 항상 맨 위
+    private func zIndex(for slot: TileSlot) -> Double {
+        if slot.id == selectedID { return 100_000 }
+        return settled ? slot.z : 50_000 - Double(slot.item.zIndex)
+    }
+
     private func hover(at p: CGPoint?, _ layout: ExposeLayout) {
+        // 날아가는 도중 마우스 밑의 그룹이 펼쳐지면 배치가 바뀌며 깜빡이므로 도착한 뒤에만
+        guard settled, !moving else { return }
         hovered = p.flatMap { layout.topSlot(at: $0)?.id }
 
         // 펼친 영역 안에 있으면 유지
@@ -178,6 +226,7 @@ struct ExposeView: View {
     }
 
     private func tap(at p: CGPoint, _ layout: ExposeLayout) {
+        guard settled, !moving else { return }
         guard let slot = layout.topSlot(at: p) else { onDismiss(); return }
         onSelect(slot.item)
     }
@@ -186,14 +235,21 @@ struct ExposeView: View {
 struct TileView: View {
     let slot: TileSlot
     let highlighted: Bool
+    /// 라벨·그림자·어둡게 처리 등 격자용 꾸밈 (움직이는 중엔 숨겨서 가볍게)
+    var chrome = true
+    /// 확대된 상태에서도 실제 창 모서리처럼 보이도록 배율만큼 줄인 반경
+    var cornerRadius: CGFloat = 10
+
+    /// 썸네일 아래 라벨이 차지하는 높이 (간격 8 + 라벨 22)
+    static let labelArea: CGFloat = 30
 
     var body: some View {
         VStack(spacing: 8) {
             thumbnail
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
-                .shadow(color: .black.opacity(0.4), radius: highlighted ? 18 : 10, y: 4)
-                .brightness(slot.depth > 0 ? -0.15 : 0)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
+                .shadow(color: .black.opacity(chrome ? 0.4 : 0), radius: highlighted ? 18 : (chrome ? 10 : 0), y: chrome ? 4 : 0)
+                .brightness(chrome && slot.depth > 0 ? -0.15 : 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 6) {
@@ -213,7 +269,7 @@ struct TileView: View {
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(.black.opacity(highlighted ? 0.55 : 0.3)))
             .frame(height: 22)
-            .opacity(slot.showLabel ? 1 : 0)
+            .opacity(slot.showLabel && chrome ? 1 : 0)
         }
         .scaleEffect(highlighted ? 1.03 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: highlighted)

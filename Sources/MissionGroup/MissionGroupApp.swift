@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             OverlayController.shared.prepare()
             Task.detached(priority: .utility) { await WindowCatalog.warmUp() }
+            Wallpaper.start()
         }
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
@@ -176,6 +177,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.thumbnailQuality) private var thumbnailQuality = ThumbnailQuality.high.rawValue
     @AppStorage(SettingsKey.thumbnailCache) private var thumbnailCache = true
     @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
+    @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
+    @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
@@ -238,8 +241,14 @@ struct SettingsView: View {
             }
 
             Section("창 보기 화면") {
-                Toggle("뒷배경 블러", isOn: $blurBackground)
-                if blurBackground {
+                Toggle("창 뒤에 바탕화면 보이기", isOn: $showWallpaper)
+                    .onChange(of: showWallpaper) { _, on in if on { Wallpaper.refresh() } }
+                Text("미션 컨트롤처럼 창들이 모이면 뒤에 바탕화면이 보입니다. 끄면 지금 화면을 흐리게 깝니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !showWallpaper {
+                    Toggle("뒷배경 블러", isOn: $blurBackground)
+                }
+                if !showWallpaper && blurBackground {
                     LabeledContent("블러 강도: \(Int(blurAmount * 100))%") {
                         HStack {
                             Slider(value: $blurAmount, in: 0.1...1, step: 0.05)
@@ -263,6 +272,9 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 Text("낮출수록 썸네일이 빨리 채워지는 대신 흐려집니다. 창이 많을 때 효과가 큽니다.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("창이 제자리에서 움직이는 애니메이션", isOn: $windowMotion)
+                Text("열 때 창이 실제 위치에서 격자 자리로 스르르 이동하고, 닫을 때 원래 자리로 돌아갑니다.")
+                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("열고 닫는 페이드: \(Int(fadeMs))ms") {
                     HStack {
                         Slider(value: $fadeMs, in: 0...300, step: 10)
@@ -270,7 +282,7 @@ struct SettingsView: View {
                             .disabled(fadeMs == SettingsKey.defaultFadeMs)
                     }
                 }
-                Text("0이면 페이드 없이 바로 나타나고 사라집니다.")
+                Text("0이면 페이드 없이 바로 나타나고 사라집니다. 창 이동 애니메이션이 켜져 있으면 쓰이지 않습니다 (미션 컨트롤처럼 배경만 어두워짐).")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("이전 썸네일 먼저 보여주기", isOn: $thumbnailCache)
                 Text("닫을 때 썸네일을 작게 남겨 두었다가, 다음에 열 때 새 캡처가 끝날 때까지 먼저 보여줍니다. 그사이 창 내용이 바뀌었으면 잠깐 이전 화면이 보일 수 있습니다.")

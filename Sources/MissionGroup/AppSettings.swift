@@ -54,6 +54,8 @@ enum SettingsKey {
     static let thumbnailQuality = "overlay.thumbnailQuality"
     static let thumbnailCache = "overlay.thumbnailCache"
     static let fadeMs = "overlay.fadeMs"
+    static let windowMotion = "overlay.windowMotion"
+    static let showWallpaper = "overlay.showWallpaper"
 
     /// 추천 기본값
     static let defaultHoverDelayMs = 150.0   // 일반적인 "멈춤 의도" 감지 기준(100~200ms)의 중간
@@ -76,6 +78,8 @@ enum SettingsKey {
             thumbnailQuality: ThumbnailQuality.high.rawValue,
             thumbnailCache: true,
             fadeMs: defaultFadeMs,
+            windowMotion: true,
+            showWallpaper: true,
         ])
     }
 }
