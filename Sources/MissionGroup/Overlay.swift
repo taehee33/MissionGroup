@@ -12,10 +12,14 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var generation = 0
     /// false = 타일이 실제 창 위치에 있음, true = 격자 자리에 도착. 이 값이 바뀌면서 창이 스르르 움직인다.
     @Published var settled = true
-    /// false = 날아가는 타일이 투명 → 밑의 진짜 창(선명함)이 그대로 보임.
-    /// 실제 창 자리에 정확히 겹쳐 있는 출발·도착 순간에만 짧게 바꿔서, 늘어난 썸네일 대신 진짜 창이 보이게 한다.
-    @Published var tilesOpaque = true
+    /// 진짜 창 ↔ 썸네일 넘겨받기 시간. 출발·도착 순간(타일이 실제 창에 정확히 겹친 때)에 패널 전체를 이만큼 페이드.
+    /// 타일과 배경을 따로 투명하게 하면 둘 다 반투명한 순간 배경이 창 영역에 비쳐 깜빡이므로,
+    /// 패널 창 자체의 투명도(WindowServer가 합성)로 한 번에 넘긴다.
     static let handoff: TimeInterval = 0.08
+    /// 패널 전체 페이드 (컨트롤러가 채움)
+    var onReveal: () -> Void = {}
+    /// 닫는 중 → 늦게 온 출발 신호(대비 타이머 등)로 다시 펼쳐지지 않게
+    private var closing = false
     /// 클릭해서 고른 창 (닫힐 때 맨 위로 날아가게)
     @Published var selectedID: CGWindowID?
     /// 미션 컨트롤처럼 빠르게 출발해서 부드럽게 멈추는, 튕김 없는 곡선
@@ -42,12 +46,16 @@ final class OverlayModel: ObservableObject {
     static var movesWindows: Bool { UserDefaults.standard.bool(forKey: SettingsKey.windowMotion) }
 
     /// 격자 자리로 이동 시작. 타일이 실제 창 위치에 그려진 첫 프레임이 화면에 나간 뒤에 불러야 움직임이 보인다.
-    func settleIfNeeded() {
-        guard !settled else { return }
+    func settleIfNeeded(force: Bool = false) {
+        guard !settled, !closing else { return }
+        // 썸네일이 없는 창은 실제 자리에서 날아올 수 없어(투명) 패널이 덮는 순간 그 창이 통째로 사라졌다 나타났다.
+        // 그래서 모든 창 썸네일이 준비될 때까지 출발을 잠깐 미룬다 (첫 캡처는 보통 수십 ms, 최대 flyDeadline까지)
+        if !force, Date() < flyDeadline, case .ready(let items) = state,
+           items.contains(where: { $0.image == nil }) { return }
         beginMotion()
         withAnimation(Self.moveAnimation) { settled = true }
-        // 출발 직후 아직 거의 안 움직였을 때 진짜 창 → 썸네일로 넘겨받기
-        withAnimation(.easeOut(duration: Self.handoff)) { tilesOpaque = true }
+        // 출발 직후 아직 거의 안 움직였을 때 진짜 창 → 썸네일로 넘겨받기 (패널 페이드 인)
+        onReveal()
     }
 
     /// 창 타일이 없는 화면(빈 화면 등)에서도 배경은 나타나도록 하는 대비책
@@ -56,17 +64,24 @@ final class OverlayModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, gen == self.generation else { return }
-                self.settleIfNeeded()
+                self.settleIfNeeded(force: true)
             }
         }
     }
+    /// 썸네일을 기다려 줄 수 있는 한도
+    static let flyWait: TimeInterval = 0.3
+    private var flyDeadline = Date.distantPast
 
-    /// 닫을 때 실제 창 자리로 되돌아가기
-    func unsettle() {
+    /// 닫을 때 실제 창 자리로 되돌아가기. 실제 창 자리에 도착하면 `arrived`.
+    /// (패널 페이드 아웃은 컨트롤러가 도착 후에 한다 → 어긋난 썸네일과 진짜 창이 겹쳐 보이지 않음)
+    func unsettle(arrived: @escaping () -> Void) {
+        closing = true
         beginMotion()
-        withAnimation(Self.moveAnimation) { settled = false }
-        // 제자리에 거의 도착한 마지막 순간에 썸네일 → 진짜 창으로 넘겨주기
-        withAnimation(.easeIn(duration: Self.handoff).delay(Self.moveDuration - Self.handoff)) { tilesOpaque = false }
+        withAnimation(Self.moveAnimation, completionCriteria: .logicallyComplete) {
+            settled = false
+        } completion: {
+            arrived()
+        }
     }
     var onClose: () -> Void = {}
     private var loadTask: Task<Void, Never>?
@@ -87,13 +102,15 @@ final class OverlayModel: ObservableObject {
         pendingImages = [:]
         selectedID = nil
         settled = !Self.movesWindows
-        tilesOpaque = !Self.movesWindows
+        closing = false
+        flyDeadline = Date().addingTimeInterval(Self.flyWait)
 
         // 1) 창 목록은 동기로 바로 → 패널이 뜨는 첫 프레임부터 타일 배치
         var items = WindowCatalog.quickList()
         if UserDefaults.standard.bool(forKey: SettingsKey.thumbnailCache) {
-            for i in items.indices { items[i].image = thumbCache[items[i].id] }
+            for i in items.indices where items[i].image == nil { items[i].image = thumbCache[items[i].id] }
         }
+        let myPID = ProcessInfo.processInfo.processIdentifier
         // 지금 없는 창의 캐시는 버림
         let ids = Set(items.map(\.id))
         thumbCache = thumbCache.filter { ids.contains($0.key) }
@@ -109,10 +126,10 @@ final class OverlayModel: ObservableObject {
             while self.isMoving { try? await Task.sleep(for: .milliseconds(20)) }
             guard gen == self.generation else { return }
             if case .ready(let cur) = self.state {
-                let kept = cur.filter { sc[$0.id] != nil }
+                let kept = cur.filter { sc[$0.id] != nil || $0.pid == myPID }
                 if kept.count != cur.count { self.state = .ready(kept) }
             }
-            let targets = items.compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? 900) } }
+            let targets = items.filter { $0.pid != myPID }.compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? 900) } }
             // 이전 썸네일이 있는 창은 움직임이 끝난 뒤 캡처 (캡처가 GPU·WindowServer를 같이 써서 애니메이션이 끊김)
             let uncached = targets.filter { t in !items.contains { $0.id == t.id && $0.image != nil } }
             let cached = targets.filter { t in !uncached.contains { $0.id == t.id } }
@@ -165,6 +182,15 @@ final class OverlayModel: ObservableObject {
                 for i in items.indices { if let img = self.pendingImages[items[i].id] { items[i].image = img } }
                 self.pendingImages = [:]
                 self.state = .ready(items)
+                // 출발 대기 중이었으면, 썸네일이 실제 창 자리에 그려진 다음 런루프에서 출발
+                if !self.settled {
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, gen == self.generation else { return }
+                            self.settleIfNeeded()
+                        }
+                    }
+                }
             }
         }
     }
@@ -228,7 +254,9 @@ final class OverlayModel: ObservableObject {
     func activate(_ item: WindowItem) {
         selectedID = item.id
         onClose()
-        WindowActivator.focus(item)
+        // 손쉬운 사용(AX) 호출은 상대 앱 응답을 기다리느라 수십 ms 걸릴 수 있다.
+        // 메인 스레드에서 하면 닫기 애니메이션 시작이 그만큼 밀리고 중간에 끊긴다 → 백그라운드에서.
+        WindowActivator.focusInBackground(item)
         if !WindowActivator.isTrusted { PermissionGuide.shared.show() }
     }
 }
@@ -255,8 +283,20 @@ final class OverlayController {
 
     var isVisible: Bool { shown }
 
+    /// 지금 열려 있는 패널들
+    private var activePanels: [OverlayPanel] = []
+
     init() {
         model.onClose = { [weak self] in self?.close() }
+        model.onReveal = { [weak self] in
+            guard let self, self.shown else { return }
+            let panels = self.activePanels
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = OverlayModel.handoff
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panels.forEach { $0.animator().alphaValue = 1 }
+            }
+        }
     }
 
     func toggle() { isVisible ? close() : show() }
@@ -292,19 +332,14 @@ final class OverlayController {
             if isPrimary { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() }
         }
         if !active.contains(where: { $0.isKeyWindow }) { active.first?.makeKeyAndOrderFront(nil) }
+        activePanels = active
         if OverlayModel.movesWindows {
-            // 창 이동 애니메이션: 배경만 서서히 어두워지고, 타일은 실제 창 자리에서 출발.
-            // 패널을 투명한 채로 먼저 새 첫 프레임(실제 창 자리)을 그리고, 그게 반영된 다음 프레임에 보이게 한다.
-            // (먼저 보이게 하면 지난번에 마지막으로 그려진 화면이 한 프레임 빤짝 보임)
+            // 창 이동 애니메이션: 타일은 실제 창 자리에서 출발.
+            // 패널을 투명한 채로 먼저 새 첫 프레임(실제 창 자리)을 그려 두고, 출발 신호(settleIfNeeded)와 함께
+            // 패널 전체를 짧게 페이드 인한다. (먼저 보이게 하면 지난번 마지막 화면이 한 프레임 빤짝 보임)
             active.forEach { $0.contentView?.layoutSubtreeIfNeeded(); $0.displayIfNeeded() }
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.shown else { return }
-                    active.forEach { $0.alphaValue = 1 }
-                }
-            }
             // 실제 출발 신호는 ExposeView가 첫 프레임을 그린 뒤 보냄. 타일이 없는 화면용 대비책만 여기서.
-            model.settleFallback(after: 0.15)
+            model.settleFallback(after: OverlayModel.flyWait)
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = UserDefaults.standard.double(forKey: SettingsKey.fadeMs) / 1000
@@ -324,7 +359,11 @@ final class OverlayController {
         guard shown else { return }
         shown = false
         let closing = panels.values.filter { $0.isVisible }
+        var finished = false
         let finish = { [weak self] in
+            // 애니메이션 완료 / 대비 타이머 중 먼저 온 쪽만
+            guard !finished else { return }
+            finished = true
             // 닫히는 도중 다시 열렸으면 숨기지 않는다
             guard let self, !self.shown else { return }
             // 숨기기 전에 완전히 투명하게 → 다음에 열 때 이번 마지막 화면이 남아 보이지 않게
@@ -334,8 +373,28 @@ final class OverlayController {
         }
         if OverlayModel.movesWindows {
             // 타일이 실제 창 자리로 돌아가 정확히 겹치면 페이드 없이 패널을 치운다 (밑에 진짜 창이 그대로 있음)
-            model.unsettle()
-            DispatchQueue.main.asyncAfter(deadline: .now() + OverlayModel.moveDuration) {
+            // 타일이 실제 창 자리에 정확히 도착한 뒤, 패널 전체를 짧게 페이드 아웃 → 밑의 진짜 창으로 넘겨준다.
+            // 패널 창 투명도로 페이드하면 화면 = a·(타일) + (1-a)·(진짜 창) 이라 배경이 창 위에 비치지 않는다.
+            let selected = model.selectedID
+            let fadeOut = {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = OverlayModel.handoff
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    closing.forEach { $0.animator().alphaValue = 0 }
+                }) {
+                    MainActor.assumeIsolated { finish() }
+                }
+            }
+            model.unsettle {
+                MainActor.assumeIsolated {
+                    // 고른 창이 실제로 맨 앞에 올라온 뒤에 페이드한다.
+                    // (앱 활성화·창 올리기는 비동기라 늦을 수 있음 → 그 전에 페이드하면 고른 창 자리에
+                    //  뒤에 있던 다른 창이 잠깐 비쳐 보이며 깜빡였다. 녹화로 확인)
+                    Self.waitUntilFront(selected, deadline: Date().addingTimeInterval(0.5), then: fadeOut)
+                }
+            }
+            // 혹시 완료 콜백이 안 오는 경우 대비
+            DispatchQueue.main.asyncAfter(deadline: .now() + OverlayModel.moveDuration + OverlayModel.handoff + 0.9) {
                 MainActor.assumeIsolated { finish() }
             }
             return
@@ -346,6 +405,29 @@ final class OverlayController {
         }) {
             MainActor.assumeIsolated { finish() }
         }
+    }
+
+    /// `id` 창이 일반 창들 중 맨 앞이 될 때까지 한 프레임 간격으로 확인 (최대 deadline까지)
+    private static func waitUntilFront(_ id: CGWindowID?, deadline: Date, then action: @escaping () -> Void) {
+        guard let id, Date() < deadline else { action(); return }
+        // 다른 앱 창을 골랐으면 우리 앱이 비활성으로 바뀐 것까지 확인
+        // (아직 활성인 채로 패널을 치우면 AppKit이 우리 설정 창을 대신 앞으로 올린다)
+        let ours = NSApp.windows.contains { $0.windowNumber == Int(id) }
+        if frontmostNormalWindow() == id && (ours || !NSApp.isActive) { action(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) {
+            MainActor.assumeIsolated { waitUntilFront(id, deadline: deadline, then: action) }
+        }
+    }
+
+    /// 현재 화면에서 가장 앞에 있는 일반(레이어 0) 창 번호
+    private static func frontmostNormalWindow() -> CGWindowID? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
+            if let bd = info[kCGWindowBounds as String] as? NSDictionary,
+               let f = CGRect(dictionaryRepresentation: bd), f.width < 80 || f.height < 60 { continue }
+            return info[kCGWindowNumber as String] as? CGWindowID
+        }
+        return nil
     }
 
     private func panel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
@@ -422,7 +504,6 @@ struct OverlayView: View {
             }
             // 배경은 타일과 같은 짧은 넘겨받기 타이밍으로만 나타나고 사라진다.
             // 이동 내내 서서히 바꾸면 밑에 있는 진짜 창이 비쳐서 창이 두 벌로 보이며 빤짝임.
-            .opacity(model.tilesOpaque ? 1 : 0)   // 창 이동 애니메이션이 꺼져 있으면 항상 1
             .contentShape(Rectangle())
             .onTapGesture { model.onClose() }
 
@@ -441,7 +522,7 @@ struct OverlayView: View {
                     if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
                 } else {
                     ExposeView(items: items, origin: displayBounds.origin,
-                               settled: model.settled, tilesOpaque: model.tilesOpaque, moving: model.moving,
+                               settled: model.settled, moving: model.moving,
                                selectedID: model.selectedID,
                                onSelect: model.activate, onDismiss: model.onClose)
                         .id(model.generation)   // 새로 열 때 펼침/호버 상태 초기화

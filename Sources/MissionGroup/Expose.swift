@@ -123,8 +123,6 @@ struct ExposeView: View {
     let origin: CGPoint
     /// false면 타일을 실제 창 위치·크기에 그린다 (열고 닫을 때 움직임의 시작/끝)
     let settled: Bool
-    /// 날아가는 타일의 불투명도 (출발·도착 순간에만 짧게 0 → 밑의 진짜 창이 보임)
-    let tilesOpaque: Bool
     /// 열고 닫는 움직임 중 (호버·클릭 무시)
     let moving: Bool
     let selectedID: CGWindowID?
@@ -155,8 +153,6 @@ struct ExposeView: View {
                         .offset(m.offset)
                         .position(x: slot.rect.midX, y: slot.rect.midY)
                         .opacity(settled ? slot.opacity : (slot.item.image != nil ? 1 : 0))
-                        // 두 투명도는 따로 애니메이션 (이동 곡선 / 짧은 넘겨받기)
-                        .opacity(slot.item.image == nil || tilesOpaque ? 1 : 0)
                         .zIndex(zIndex(for: slot))
                         .allowsHitTesting(false)
                 }
