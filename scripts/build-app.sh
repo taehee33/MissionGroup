@@ -1,36 +1,58 @@
 #!/bin/zsh
-# SwiftPM 릴리스 빌드 → build/MissionGroup.app 번들로 묶고 ad-hoc 서명
+# SwiftPM 릴리스 빌드 → build/MissionGroup.app 번들로 묶고 서명
+#
+# 환경변수:
+#   VERSION        CFBundleShortVersionString (기본 0.1.0)
+#   BUILD_NUMBER   CFBundleVersion (기본: git 커밋 수)
+#   BUNDLE_ID      번들 ID (기본 io.github.taehee33.MissionGroup)
+#   UNIVERSAL=1    arm64 + x86_64 유니버설 바이너리로 빌드
+#   SIGN_IDENTITY  서명 인증서 (기본: Apple Development 인증서, 없으면 ad-hoc)
+#   HARDENED=1     Hardened Runtime + 타임스탬프로 서명 (공증용, release.sh가 사용)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/MissionGroup"
+VERSION="${VERSION:-0.1.0}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+BUNDLE_ID="${BUNDLE_ID:-io.github.taehee33.MissionGroup}"
+
+ARCH_FLAGS=()
+[[ "${UNIVERSAL:-0}" == 1 ]] && ARCH_FLAGS=(--arch arm64 --arch x86_64)
+
+swift build -c release "${ARCH_FLAGS[@]}"
+BIN="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)/MissionGroup"
 
 APP="build/MissionGroup.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MissionGroup"
+[[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>local.missiongroup</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleName</key><string>MissionGroup</string>
+  <key>CFBundleDisplayName</key><string>MissionGroup</string>
   <key>CFBundleExecutable</key><string>MissionGroup</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© $(date +%Y) taehee33</string>
 </dict>
 </plist>
 PLIST
 
 # Apple Development 인증서가 있으면 그걸로 서명 → 재빌드해도 화면 기록/손쉬운 사용 권한 유지.
-# 없으면 ad-hoc 서명(재빌드마다 권한을 다시 허용해야 함). SIGN_IDENTITY 환경변수로 지정 가능.
+# 없으면 ad-hoc 서명(재빌드마다 권한을 다시 허용해야 함).
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
-codesign --force --sign "${IDENTITY:--}" "$APP"
-echo "Built $APP"
+SIGN_FLAGS=(--force --sign "${IDENTITY:--}")
+[[ "${HARDENED:-0}" == 1 ]] && SIGN_FLAGS+=(--options runtime --timestamp)
+codesign "${SIGN_FLAGS[@]}" "$APP"
+echo "Built $APP ($VERSION build $BUILD_NUMBER, $BUNDLE_ID)"
