@@ -101,11 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct MissionGroupApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @ObservedObject private var dock = DockGrouping.shared
+    @ObservedObject private var mc = MissionControlSettings.shared
 
     var body: some Scene {
         MenuBarExtra("MissionGroup", systemImage: "rectangle.3.group") {
-            MenuContent(dock: dock)
+            MenuContent(mc: mc)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -125,7 +125,7 @@ final class SettingsWindow {
                 backing: .buffered, defer: false)
             w.title = "MissionGroup 설정"
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: SettingsView(dock: DockGrouping.shared))
+            w.contentView = NSHostingView(rootView: SettingsView(mc: MissionControlSettings.shared))
             w.setContentSize(NSSize(width: 480, height: 640))
             w.center()
             window = w
@@ -136,18 +136,18 @@ final class SettingsWindow {
 }
 
 struct MenuContent: View {
-    @ObservedObject var dock: DockGrouping
+    @ObservedObject var mc: MissionControlSettings
     @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃+⌥+↑"
 
     var body: some View {
-        Toggle("응용 프로그램별로 윈도우 그룹 생성", isOn: Binding(
-            get: { dock.isEnabled },
-            set: { dock.set($0) }
-        ))
-
-        if let err = dock.lastError {
-            Text(err)
+        Menu("Mission Control (시스템)") {
+            ForEach(MissionControlOption.allCases) { o in
+                Text("\(mc.isOn(o) ? "켬" : "끔") · \(o.title)")
+            }
+            Divider()
+            Button("시스템 설정에서 변경…") { SystemSettingsOpener.open(MissionControlSettings.settingsURL) }
         }
+        .onAppear { mc.refresh() }
 
         Divider()
 
@@ -164,7 +164,7 @@ struct MenuContent: View {
 }
 
 struct SettingsView: View {
-    @ObservedObject var dock: DockGrouping
+    @ObservedObject var mc: MissionControlSettings
 
     @AppStorage(SettingsKey.hotkeyEnabled) private var hotkeyEnabled = true
     @AppStorage(SettingsKey.hotCornerEnabled) private var hotCornerEnabled = false
@@ -186,13 +186,24 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Mission Control (시스템)") {
-                Toggle("응용 프로그램별로 윈도우 그룹 생성", isOn: Binding(
-                    get: { dock.isEnabled },
-                    set: { dock.set($0) }
-                ))
-                Text("변경 시 Dock이 잠깐 재시작됩니다.")
+            Section {
+                ForEach(MissionControlOption.allCases) { o in
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent(o.title) {
+                            Text(mc.isOn(o) ? "켬" : "끔")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(mc.isOn(o) ? Color.accentColor : .secondary)
+                        }
+                        if let note = o.note {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Text("시스템 설정 > 데스크탑 및 Dock > Mission Control의 현재 값입니다. 변경은 시스템 설정에서 해 주세요. 이 창으로 돌아오면 다시 읽어옵니다.")
                     .font(.caption).foregroundStyle(.secondary)
+                Button("시스템 설정에서 변경…") { SystemSettingsOpener.open(MissionControlSettings.settingsURL) }
+            } header: {
+                Label("Mission Control (시스템)", systemImage: "rectangle.3.group")
             }
 
             Section {
@@ -324,7 +335,7 @@ struct SettingsView: View {
     }
 
     private func refresh() {
-        dock.refresh()
+        mc.refresh()
         screenPermission = WindowCatalog.hasScreenCapturePermission
         axPermission = WindowActivator.isTrusted
     }
