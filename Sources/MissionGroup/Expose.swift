@@ -25,16 +25,106 @@ extension Array where Element == WindowItem {
 // MARK: - Layout
 
 struct TileSlot: Identifiable {
+    enum Label { case none, app, title }
     let item: WindowItem
     let groupID: String
+    /// 썸네일이 그려지는 영역 그대로 (라벨은 이 영역 아래에 따로 그린다)
     let rect: CGRect
     let z: Double
     let opacity: Double
     let depth: Int            // 접힌 묶음에서 뒤로 몇 번째 카드인지 (0 = 맨 앞)
-    let showLabel: Bool
+    let labelStyle: Label
     let label: String
-    let badge: Int?
     var id: CGWindowID { item.id }
+}
+
+/// 미션 컨트롤식 배치: 모든 창을 같은 배율로 줄여 실제 크기 비율을 유지하고,
+/// 실제 화면 위치 순서(위→아래, 왼→오른)대로 줄을 나눠 놓는다.
+enum MissionLayout {
+    /// 묶음 뒤 카드가 위로 삐져나오는 공간
+    static let topRoom = ExposeLayout.stackShift * CGFloat(ExposeLayout.maxStackDepth)
+    /// 썸네일 아래 큰 앱 아이콘(반쯤 겹침) + 앱 이름
+    static let labelRoom: CGFloat = 54
+    /// 창이 적어도 실제 크기 그대로 꽉 채우지 않게
+    static let maxScale: CGFloat = 0.8
+
+    /// 각 그룹 맨 앞 창의 썸네일 영역 (화면 좌표, 좌상단 원점)
+    static func rects(for groups: [AppGroup], origin: CGPoint, in bounds: CGSize) -> [CGRect] {
+        let fronts = groups.map { $0.windows[0].frame }
+        return rects(sizes: fronts.map(\.size),
+                     centers: fronts.map { CGPoint(x: $0.midX - origin.x, y: $0.midY - origin.y) },
+                     in: bounds)
+    }
+
+    static func rects(sizes: [CGSize], centers: [CGPoint], in bounds: CGSize,
+                      padding: CGFloat = 56, gap: CGFloat = 40) -> [CGRect] {
+        let n = sizes.count
+        guard n > 0 else { return [] }
+        let W = bounds.width - padding * 2, H = bounds.height - padding * 2
+        let byY = (0..<n).sorted { centers[$0].y < centers[$1].y }
+        let rowH = { (row: [Int]) in row.map { sizes[$0].height }.max() ?? 0 }
+
+        var best: (s: CGFloat, rows: [[Int]]) = (-1, [byY])
+        for r in 1...n {
+            let rows = split(byY, into: r, widths: sizes.map(\.width))
+                .map { $0.sorted { centers[$0].x < centers[$1].x } }
+            var s = maxScale
+            for row in rows {
+                let w = row.reduce(0) { $0 + sizes[$1].width }
+                s = min(s, (W - gap * CGFloat(row.count - 1)) / max(w, 1))
+            }
+            let fixed = CGFloat(rows.count) * (topRoom + labelRoom) + gap * CGFloat(rows.count - 1)
+            s = min(s, (H - fixed) / max(rows.reduce(0) { $0 + rowH($1) }, 1))
+            // 거의 같으면 줄이 적은 쪽 (창이 더 크게 모여 보임)
+            if s > best.s * 1.02 { best = (s, rows) }
+        }
+
+        let s = max(best.s, 0.02)
+        let rows = best.rows
+        let heights = rows.map { rowH($0) * s }
+        let total = heights.reduce(0, +) + CGFloat(rows.count) * (topRoom + labelRoom) + gap * CGFloat(rows.count - 1)
+        var y = (bounds.height - total) / 2
+        var out = Array(repeating: CGRect.zero, count: n)
+        for (ri, row) in rows.enumerated() {
+            let rh = heights[ri]
+            let rw = row.reduce(0) { $0 + sizes[$1].width * s } + gap * CGFloat(row.count - 1)
+            var x = (bounds.width - rw) / 2
+            let band = y + topRoom
+            for i in row {
+                let w = sizes[i].width * s, h = sizes[i].height * s
+                out[i] = CGRect(x: x, y: band + (rh - h) / 2, width: w, height: h)
+                x += w + gap
+            }
+            y += topRoom + rh + labelRoom + gap
+        }
+        return out
+    }
+
+    /// 위→아래로 정렬된 목록을 줄 너비가 비슷하도록 r줄로 나눈다
+    private static func split(_ order: [Int], into r: Int, widths: [CGFloat]) -> [[Int]] {
+        let total = order.reduce(0) { $0 + widths[$1] }
+        var rows: [[Int]] = [[]]
+        var acc: CGFloat = 0
+        for (k, i) in order.enumerated() {
+            let itemsLeft = order.count - k
+            let rowsLeft = r - rows.count
+            if !rows[rows.count - 1].isEmpty, rows.count < r,
+               acc + widths[i] / 2 > total * CGFloat(rows.count) / CGFloat(r) || itemsLeft <= rowsLeft {
+                rows.append([])
+            }
+            rows[rows.count - 1].append(i)
+            acc += widths[i]
+        }
+        return rows
+    }
+
+    /// 칸 안에서 아래 라벨 자리를 빼고 비율을 지켜 가운데 맞춘 썸네일 영역
+    static func fit(_ size: CGSize, in cell: CGRect, labelH: CGFloat) -> CGRect {
+        let availH = max(cell.height - labelH, 1)
+        let f = min(cell.width / max(size.width, 1), availH / max(size.height, 1))
+        let w = size.width * f, h = size.height * f
+        return CGRect(x: cell.midX - w / 2, y: cell.minY + (availH - h) / 2, width: w, height: h)
+    }
 }
 
 struct ExposeLayout {
@@ -46,31 +136,36 @@ struct ExposeLayout {
     static let maxStackDepth = 2   // 맨 앞 카드 뒤로 보이는 카드 수
     static let stackShift: CGFloat = 20
 
-    init(groups: [AppGroup], bounds: CGSize, expanded: String?) {
-        let cellRects = GridLayout.rects(for: groups.map { $0.windows[0].frame.size }, in: bounds, padding: 90, gap: 56)
+    init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?) {
+        let cellRects = MissionLayout.rects(for: groups, origin: origin, in: bounds)
         let expandedValid = groups.contains { $0.id == expanded && $0.windows.count > 1 }
 
         for (gi, g) in groups.enumerated() {
             let cell = cellRects[gi]
             let n = g.windows.count
-            cells[g.id] = cell
+            let stackH = Self.stackShift * CGFloat(min(n - 1, Self.maxStackDepth))
+            // 뒤 카드가 위로 삐져나온 부분까지 포함
+            let area = CGRect(x: cell.minX, y: cell.minY - stackH, width: cell.width, height: cell.height + stackH)
+            cells[g.id] = area
             if n > 1 { multi.insert(g.id) }
 
             if expandedValid && g.id == expanded {
                 // 펼친 상태: 묶음 주변에 미니 격자
                 let region = Self.expandedRegion(around: cell, count: n, bounds: bounds)
-                let rects = GridLayout.rects(for: g.windows.map { $0.frame.size }, in: region.size, padding: 0, gap: 24)
-                hotAreas[g.id] = region.union(cell).insetBy(dx: -24, dy: -24)
+                let labelH: CGFloat = 30
+                let grid = GridLayout.rects(for: g.windows.map { $0.frame.size }, in: region.size, padding: 0, gap: 24, labelH: labelH)
+                hotAreas[g.id] = region.union(area).insetBy(dx: -24, dy: -24)
                 for (k, w) in g.windows.enumerated() {
+                    let thumb = MissionLayout.fit(w.frame.size, in: grid[k], labelH: labelH)
                     slots.append(TileSlot(
                         item: w, groupID: g.id,
-                        rect: rects[k].offsetBy(dx: region.minX, dy: region.minY),
+                        rect: thumb.offsetBy(dx: region.minX, dy: region.minY),
                         z: 1000 + Double(n - k), opacity: 1, depth: 0,
-                        showLabel: true, label: w.title.isEmpty ? w.appName : w.title, badge: nil))
+                        labelStyle: .title, label: w.title.isEmpty ? w.appName : w.title))
                 }
             } else {
-                // 접힌 상태: 카드 더미
-                hotAreas[g.id] = cell
+                // 접힌 상태: 카드 더미 (뒤 카드는 조금 작게, 위로 비켜서)
+                hotAreas[g.id] = area
                 let dim = expandedValid ? 0.3 : 1.0
                 for (k, w) in g.windows.enumerated() {
                     let d = min(k, Self.maxStackDepth)
@@ -81,9 +176,7 @@ struct ExposeLayout {
                         item: w, groupID: g.id,
                         rect: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
                         z: Double(10 - k), opacity: (k <= Self.maxStackDepth ? 1 : 0) * dim, depth: d,
-                        showLabel: k == 0,
-                        label: n > 1 ? g.appName : (w.title.isEmpty ? w.appName : w.title),
-                        badge: n > 1 ? n : nil))
+                        labelStyle: k == 0 ? .app : .none, label: g.appName))
                 }
             }
         }
@@ -139,7 +232,7 @@ struct ExposeView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let layout = ExposeLayout(groups: items.groupedByApp(), bounds: geo.size, expanded: expanded)
+            let layout = ExposeLayout(groups: items.groupedByApp(), origin: origin, bounds: geo.size, expanded: expanded)
             ZStack(alignment: .topLeading) {
                 ForEach(layout.slots) { slot in
                     // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
@@ -179,8 +272,8 @@ struct ExposeView: View {
     static func motion(_ slot: TileSlot, origin: CGPoint) -> Motion {
         let cell = slot.rect
         let real = slot.item.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-        // TileView 안에서 썸네일이 실제로 그려지는 영역 (아래 라벨 30pt 제외, aspect fit, 가운데)
-        let availW = cell.width, availH = max(cell.height - TileView.labelArea, 1)
+        // TileView 안에서 썸네일이 실제로 그려지는 영역 (aspect fit, 가운데)
+        let availW = cell.width, availH = max(cell.height, 1)
         let aspect = real.width / max(real.height, 1)
         let tw = min(availW, availH * aspect)
         let thumbCenter = CGPoint(x: cell.midX, y: cell.minY + availH / 2)
@@ -236,39 +329,57 @@ struct TileView: View {
     /// 확대된 상태에서도 실제 창 모서리처럼 보이도록 배율만큼 줄인 반경
     var cornerRadius: CGFloat = 10
 
-    /// 썸네일 아래 라벨이 차지하는 높이 (간격 8 + 라벨 22)
-    static let labelArea: CGFloat = 30
+    /// 미션 컨트롤처럼 썸네일 아래 가장자리에 반쯤 걸치는 앱 아이콘 크기
+    static let iconSize: CGFloat = 52
 
     var body: some View {
-        VStack(spacing: 8) {
-            thumbnail
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
-                .shadow(color: .black.opacity(chrome ? 0.4 : 0), radius: highlighted ? 18 : (chrome ? 10 : 0), y: chrome ? 4 : 0)
-                .brightness(chrome && slot.depth > 0 ? -0.15 : 0)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        thumbnail
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
+            .shadow(color: .black.opacity(chrome ? 0.4 : 0), radius: highlighted ? 18 : (chrome ? 10 : 0), y: chrome ? 4 : 0)
+            .brightness(chrome && slot.depth > 0 ? -0.15 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                label
+                    .fixedSize()
+                    .offset(y: slot.labelStyle == .app ? slot.rect.height - Self.iconSize / 2 : slot.rect.height + 8)
+                    .opacity(chrome ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(highlighted ? 1.03 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: highlighted)
+    }
 
+    @ViewBuilder private var label: some View {
+        switch slot.labelStyle {
+        case .none:
+            EmptyView()
+        case .app:
+            VStack(spacing: 2) {
+                if let icon = slot.item.appIcon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .frame(width: Self.iconSize, height: Self.iconSize)
+                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                }
+                Text(slot.label)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
+                    .lineLimit(1)
+            }
+        case .title:
             HStack(spacing: 6) {
                 if let icon = slot.item.appIcon {
                     Image(nsImage: icon).resizable().frame(width: 18, height: 18)
                 }
                 Text(slot.label).lineLimit(1).truncationMode(.middle)
-                if let badge = slot.badge {
-                    Text("\(badge)")
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(Color.accentColor))
-                }
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(.black.opacity(highlighted ? 0.55 : 0.3)))
-            .frame(height: 22)
-            .opacity(slot.showLabel && chrome ? 1 : 0)
+            .frame(maxWidth: max(slot.rect.width, 120))
         }
-        .scaleEffect(highlighted ? 1.03 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: highlighted)
     }
 
     @ViewBuilder private var thumbnail: some View {
