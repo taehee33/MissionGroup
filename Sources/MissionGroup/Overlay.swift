@@ -202,7 +202,7 @@ final class OverlayModel: ObservableObject {
         for screen in NSScreen.screens {
             let b = screen.cgBounds
             let groups = items.filter { b.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }.groupedByApp()
-            let cells = GridLayout.rects(for: groups.map { $0.windows[0].frame.size }, in: screen.frame.size, padding: 90, gap: 56)
+            let cells = MissionLayout.rects(for: groups, origin: b.origin, in: screen.frame.size)
             for (g, cell) in zip(groups, cells) {
                 let side = max(160, ceil(min(900, max(cell.width, cell.height) * screen.backingScaleFactor) * quality))
                 for w in g.windows { out[w.id] = side }
@@ -315,6 +315,8 @@ final class OverlayController {
         }
         shown = true
         model.reload()
+        // 바탕화면을 아직 못 찍었으면 다시 시도 (다음에 열 때부터 보임)
+        if NSScreen.screens.contains(where: { Wallpaper.images[$0.displayID] == nil }) { Wallpaper.refresh() }
 
         let mouse = NSEvent.mouseLocation
         let screens = NSScreen.screens

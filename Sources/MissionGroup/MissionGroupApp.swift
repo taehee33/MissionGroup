@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import SwiftUI
 import ServiceManagement
 import Carbon
@@ -52,6 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             OverlayController.shared.prepare()
             Task.detached(priority: .utility) { await WindowCatalog.warmUp() }
             Wallpaper.start()
+        }
+        // 화면 기록 권한이 없으면 시작하자마자 요청 → 시스템 설정 '화면 및 시스템 오디오 녹음' 목록에 앱이 올라온다
+        // (CGRequest만으로는 목록에 안 생기는 경우가 있어 ScreenCaptureKit 조회도 한 번 시도)
+        if !WindowCatalog.hasScreenCapturePermission {
+            WindowCatalog.requestScreenCapturePermission()
+            Task.detached { _ = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
         }
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }

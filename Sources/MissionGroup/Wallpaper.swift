@@ -23,16 +23,34 @@ enum Wallpaper {
 
     /// 창 보기가 닫혀 있을 때 백그라운드에서 다시 찍는다 (열 때는 애니메이션을 방해하지 않도록 찍지 않음)
     static func refresh() {
-        guard enabled, !refreshing, WindowCatalog.hasScreenCapturePermission else { return }
+        guard enabled, !refreshing else { return }
         refreshing = true
+        let canCapture = WindowCatalog.hasScreenCapturePermission
+        // 캡처가 안 될 때(권한 없음·실패) 쓸 바탕화면 파일
+        let files = NSScreen.screens.compactMap { s in
+            NSWorkspace.shared.desktopImageURL(for: s).map { (s.displayID, $0, max(s.frame.width, s.frame.height) * s.backingScaleFactor) }
+        }
         Task.detached(priority: .utility) {
-            let shots = await capture()
+            var shots = canCapture ? await capture() : [:]
+            for (id, url, side) in files where shots[id] == nil {
+                if let img = loadFile(url, maxSide: side) { shots[id] = img }
+            }
+            let done = shots
             await MainActor.run {
                 // 분리된 모니터는 빼고 새로 찍은 것으로 교체
-                images = shots
+                images = done
                 refreshing = false
             }
         }
+    }
+
+    nonisolated private static func loadFile(_ url: URL, maxSide: CGFloat) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxSide),
+        ] as CFDictionary)
     }
 
     nonisolated private static func capture() async -> [CGDirectDisplayID: CGImage] {
