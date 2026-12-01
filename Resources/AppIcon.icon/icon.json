@@ -1,0 +1,30 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.16471,0.24706,0.72157,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Stack",
+      "layers": [
+        {
+          "image-name": "stack.svg",
+          "name": "stack"
+        }
+      ]
+    },
+    {
+      "name": "Grid",
+      "layers": [
+        {
+          "image-name": "grid.svg",
+          "name": "grid"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

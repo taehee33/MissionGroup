@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
+        Updater.checkInBackgroundIfDue()
         // SwiftUI가 시작 시 메뉴를 설치하므로 한 박자 뒤에 교체
         DispatchQueue.main.async { MainMenu.install() }
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -144,7 +145,7 @@ final class SettingsWindow {
 
 struct MenuContent: View {
     @ObservedObject var mc: MissionControlSettings
-    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = "⌃+⌥+↑"
+    @AppStorage(SettingsKey.hotkeyDisplay) private var hotkeyDisplay = SettingsKey.defaultHotkeyDisplay
 
     var body: some View {
         Menu("Mission Control (시스템)") {
@@ -162,9 +163,16 @@ struct MenuContent: View {
 
         Divider()
 
+        Button("설정…") { SettingsWindow.shared.show() }
+
         Button("권한 설정 안내…") { PermissionGuide.shared.show() }
 
-        Button("설정…") { SettingsWindow.shared.show() }
+        Divider()
+
+        Button("업데이트 확인…") { Updater.checkNow() }
+        Button("MissionGroup 정보 (\(Updater.currentVersion))") { About.show() }
+
+        Divider()
 
         Button("종료") { NSApp.terminate(nil) }
     }
@@ -186,6 +194,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
     @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
     @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
+    @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
@@ -333,6 +342,14 @@ struct SettingsView: View {
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
+                Toggle("자동으로 업데이트 확인 (하루 한 번)", isOn: $autoCheckUpdates)
+                LabeledContent("버전") {
+                    HStack {
+                        Text("\(Updater.currentVersion) (\(Updater.buildNumber))").foregroundStyle(.secondary)
+                        Button("업데이트 확인") { Updater.checkNow() }
+                    }
+                }
+                Link("GitHub에서 보기", destination: Updater.repoURL)
             }
         }
         .formStyle(.grouped)
@@ -378,6 +395,7 @@ struct PermissionRow: View {
 enum MainMenu {
     private final class Actions: NSObject {
         @objc func openSettings() { MainActor.assumeIsolated { SettingsWindow.shared.show() } }
+        @objc func openAbout() { MainActor.assumeIsolated { About.show() } }
     }
     private static let actions = Actions()
 
@@ -386,6 +404,10 @@ enum MainMenu {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "MissionGroup")
+        let about = NSMenuItem(title: "MissionGroup 정보", action: #selector(Actions.openAbout), keyEquivalent: "")
+        about.target = actions
+        appMenu.addItem(about)
+        appMenu.addItem(.separator())
         let settings = NSMenuItem(title: "설정…", action: #selector(Actions.openSettings), keyEquivalent: ",")
         settings.target = actions
         appMenu.addItem(settings)

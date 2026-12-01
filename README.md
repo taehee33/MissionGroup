@@ -1,18 +1,64 @@
+<p align="center"><img src="Resources/AppIcon-1024.png" width="160" alt="MissionGroup 아이콘"></p>
+
 # MissionGroup
 
-앱별로 창을 묶어 보여 주는 macOS 미션 컨트롤 대체 앱 (macOS 14 이상).
+**앱별로 창을 묶어 보여 주는 macOS 미션 컨트롤 대체 앱**입니다 (macOS 14 이상, Apple Silicon · Intel).
+
+단축키나 핫코너, 트랙패드 제스처로 열면 열린 창들이 제자리에서 격자로 스르르 모입니다.
+같은 앱의 창은 카드 더미 하나로 쌓이고, 더미 위에 마우스를 올리면 부채처럼 펼쳐집니다. 창을 클릭하면 그 창이 정확히 앞으로 옵니다.
+
+<!-- 스크린샷: docs/screenshot.png 를 추가하면 여기에 넣으세요 -->
 
 ## 설치
 
-1. [Releases](https://github.com/taehee33/MissionGroup/releases)에서 `MissionGroup-x.y.z.dmg`를 받습니다.
+1. [최신 릴리스](https://github.com/taehee33/MissionGroup/releases/latest)에서 `MissionGroup-x.y.z.dmg`를 받습니다.
 2. DMG를 열고 `MissionGroup`을 `Applications` 폴더로 끌어 놓습니다.
-3. 처음 실행하면 **화면 기록**과 **손쉬운 사용** 권한을 허용합니다 (시스템 설정 ▸ 개인정보 보호 및 보안).
+3. 처음 실행하면 아래 두 권한을 허용합니다 (시스템 설정 ▸ 개인정보 보호 및 보안).
+   - **화면 및 시스템 오디오 녹음**: 창 썸네일을 그리는 데 필요합니다.
+   - **손쉬운 사용**: 클릭한 창을 정확히 앞으로 가져오는 데 필요합니다.
 
-## 개발 빌드
+Apple 공증을 받은 앱이라 경고 없이 열립니다. 앱은 Dock이 아니라 **메뉴 막대**에 나타납니다.
+
+## 사용법
+
+| 여는 방법 | 기본값 | 바꾸는 곳 |
+| --- | --- | --- |
+| 단축키 | ⌥ + ⌘ + ↑ | 설정 ▸ 단축키 |
+| 핫코너 | 꺼짐 (켜면 왼쪽 위) | 설정 ▸ 핫코너 |
+| 트랙패드 위로 쓸기 / 아래로 쓸어 닫기 | 꺼짐 (켜면 네 손가락) | 설정 ▸ 트랙패드 제스처 |
+
+- 같은 모서리나 손가락 수가 시스템 미션 컨트롤에도 지정돼 있으면 둘 다 실행됩니다. 시스템 쪽을 끄거나 다른 것으로 바꿔 주세요.
+- 창 보기 화면에서 `esc`를 누르거나 빈 곳을 클릭하면 닫힙니다.
+- 설정에서 바탕화면 표시, 블러, 썸네일 화질, 애니메이션, 로그인 시 실행을 바꿀 수 있습니다.
+
+## 업데이트
+
+하루 한 번 새 버전을 확인하고, 새 버전이 있으면 알려 줍니다 (설정 ▸ 일반에서 끌 수 있음).
+메뉴 막대 아이콘 ▸ **업데이트 확인…**으로 바로 확인할 수도 있습니다. 새 DMG의 앱으로 바꾸면 권한은 그대로 유지됩니다.
+
+## 삭제
+
+1. 메뉴 막대 아이콘 ▸ 종료
+2. `Applications`에서 `MissionGroup`을 휴지통으로 옮깁니다.
+3. 권한과 설정까지 지우려면:
+   ```bash
+   tccutil reset ScreenCapture io.github.taehee33.MissionGroup
+   tccutil reset Accessibility io.github.taehee33.MissionGroup
+   defaults delete io.github.taehee33.MissionGroup
+   ```
+
+## 알려진 제한
+
+- 지금 화면에 보이는 창만 나옵니다. 다른 데스크탑(Space)에 있는 창이나 최소화된 창은 아직 보이지 않습니다.
+
+## 개발
 
 ```bash
 scripts/build-app.sh && open build/MissionGroup.app
 ```
+
+- 앱 아이콘: `Resources/AppIcon.icon`을 Icon Composer(Xcode ▸ Open Developer Tool)로 편집합니다. 빌드할 때 `actool`이 자동으로 컴파일합니다.
+- DMG 배경: `swift scripts/make-dmg-background.swift .`로 다시 만듭니다.
 
 ## 배포
 
@@ -28,11 +74,14 @@ scripts/build-app.sh && open build/MissionGroup.app
 
 ```bash
 scripts/release.sh 0.2.0
-```
-
-유니버설 빌드 → Developer ID 서명(Hardened Runtime) → DMG → 공증 → 스테이플까지 한 번에 진행하고 `build/MissionGroup-0.2.0.dmg`를 만듭니다.
-그다음 GitHub 릴리스에 올립니다:
-
-```bash
 gh release create v0.2.0 build/MissionGroup-0.2.0.dmg --generate-notes
 ```
+
+`release.sh`는 유니버설 빌드 → Developer ID 서명(Hardened Runtime) → DMG(배경·배치 포함) → 공증 → 스테이플까지 한 번에 진행합니다.
+태그는 `v<버전>` 형식이어야 앱의 업데이트 확인이 새 버전을 알아봅니다.
+
+## 저작권
+
+© 2026 taehee33. All rights reserved.
+
+앱은 자유롭게 내려받아 쓸 수 있지만, 소스 코드의 복제·수정·재배포는 허락하지 않습니다.
