@@ -25,7 +25,16 @@ APP="build/MissionGroup.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MissionGroup"
-[[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# 아이콘: Icon Composer 문서(Resources/AppIcon.icon)를 Assets.car(macOS 26+ Liquid Glass) + AppIcon.icns(이전 macOS)로 컴파일.
+# .icns만 넣으면 macOS 26 이상에서 회색 틀 안에 작게 들어가므로 반드시 actool을 거친다.
+if [[ ! -d Resources/AppIcon.icon ]]; then
+  echo "❌ Resources/AppIcon.icon 이 없습니다 (Icon Composer로 편집)." >&2
+  exit 1
+fi
+xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon \
+  --platform macosx --target-device mac --minimum-deployment-target 14.0 \
+  --output-partial-info-plist "$(mktemp)" --output-format human-readable-text >/dev/null
+[[ -f "$APP/Contents/Resources/Assets.car" && -f "$APP/Contents/Resources/AppIcon.icns" ]] || { echo "❌ 아이콘 컴파일 실패" >&2; exit 1; }
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -37,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>MissionGroup</string>
   <key>CFBundleExecutable</key><string>MissionGroup</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>

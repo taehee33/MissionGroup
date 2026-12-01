@@ -56,18 +56,25 @@ enum SettingsKey {
     static let fadeMs = "overlay.fadeMs"
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
+    static let autoCheckUpdates = "update.autoCheck"
+    static let lastUpdateCheck = "update.lastCheck"         // Date
+    static let skippedVersion = "update.skippedVersion"
 
     /// 추천 기본값
     static let defaultHoverDelayMs = 150.0   // 일반적인 "멈춤 의도" 감지 기준(100~200ms)의 중간
     static let defaultFadeMs = 100.0         // 열고 닫을 때 페이드 시간
     static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
+    static let defaultHotkeyKeyCode = kVK_UpArrow
+    static let defaultHotkeyModifiers = optionKey | cmdKey
+    static let defaultHotkeyDisplay = "⌥+⌘+↑"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
+            autoCheckUpdates: true,
             hotkeyEnabled: true,
-            hotkeyKeyCode: kVK_UpArrow,
-            hotkeyModifiers: controlKey | optionKey,
-            hotkeyDisplay: "⌃+⌥+↑",
+            hotkeyKeyCode: defaultHotkeyKeyCode,
+            hotkeyModifiers: defaultHotkeyModifiers,
+            hotkeyDisplay: defaultHotkeyDisplay,
             hotCornerEnabled: false,
             hotCorner: HotCorner.topLeft.rawValue,
             gestureEnabled: false,
@@ -144,9 +151,9 @@ enum KeyFormatter {
 
 /// 클릭 후 원하는 키 조합을 누르면 저장. ESC = 취소. 수식키가 하나 이상 있어야 한다(F키 제외).
 struct HotkeyRecorder: View {
-    @AppStorage(SettingsKey.hotkeyKeyCode) private var keyCode = kVK_UpArrow
-    @AppStorage(SettingsKey.hotkeyModifiers) private var modifiers = controlKey | optionKey
-    @AppStorage(SettingsKey.hotkeyDisplay) private var display = "⌃+⌥+↑"
+    @AppStorage(SettingsKey.hotkeyKeyCode) private var keyCode = SettingsKey.defaultHotkeyKeyCode
+    @AppStorage(SettingsKey.hotkeyModifiers) private var modifiers = SettingsKey.defaultHotkeyModifiers
+    @AppStorage(SettingsKey.hotkeyDisplay) private var display = SettingsKey.defaultHotkeyDisplay
     @State private var recording = false
     @State private var monitor: Any?
 
@@ -159,11 +166,11 @@ struct HotkeyRecorder: View {
             .help("클릭한 뒤 원하는 키 조합을 누르면 바뀝니다")
 
             Button("기본값") {
-                keyCode = kVK_UpArrow
-                modifiers = controlKey | optionKey
-                display = "⌃+⌥+↑"
+                keyCode = SettingsKey.defaultHotkeyKeyCode
+                modifiers = SettingsKey.defaultHotkeyModifiers
+                display = SettingsKey.defaultHotkeyDisplay
             }
-            .disabled(recording || display == "⌃+⌥+↑")
+            .disabled(recording || (keyCode == SettingsKey.defaultHotkeyKeyCode && modifiers == SettingsKey.defaultHotkeyModifiers))
         }
         .onDisappear(perform: stop)
     }
