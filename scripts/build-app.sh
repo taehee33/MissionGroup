@@ -25,6 +25,8 @@ APP="build/MissionGroup.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MissionGroup"
+# 디버그 심볼 제거: 남겨 두면 빌드한 Mac의 경로(/Users/<이름>/…)가 배포 바이너리에 들어간다. 서명 전에 해야 한다.
+strip -S "$APP/Contents/MacOS/MissionGroup"
 # 아이콘: Icon Composer 문서(Resources/AppIcon.icon)를 Assets.car(macOS 26+ Liquid Glass) + AppIcon.icns(이전 macOS)로 컴파일.
 # .icns만 넣으면 macOS 26 이상에서 회색 틀 안에 작게 들어가므로 반드시 actool을 거친다.
 if [[ ! -d Resources/AppIcon.icon ]]; then
