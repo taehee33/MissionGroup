@@ -18,7 +18,17 @@ extension Array where Element == WindowItem {
             if dict[key] == nil { order.append(key) }
             dict[key, default: []].append(w)
         }
-        return order.map { AppGroup(id: $0, appName: dict[$0]![0].appName, windows: dict[$0]!) }
+        return order.map { key in
+            var ws = dict[key]!
+            // 묶음 크기는 맨 앞 창으로 정해지므로, 맨 앞이 유난히 작은 창(말풍선 등)이면
+            // 그다음으로 앞에 있는 큰 창을 대표로 올린다
+            let area = { (w: WindowItem) in w.frame.width * w.frame.height }
+            let maxArea = ws.map(area).max() ?? 0
+            if area(ws[0]) < maxArea / 4, let i = ws.firstIndex(where: { area($0) >= maxArea / 4 }) {
+                ws.insert(ws.remove(at: i), at: 0)
+            }
+            return AppGroup(id: key, appName: ws[0].appName, windows: ws)
+        }
     }
 }
 
@@ -136,7 +146,8 @@ struct ExposeLayout {
     static let maxStackDepth = 2   // 맨 앞 카드 뒤로 보이는 카드 수
     static let stackShift: CGFloat = 20
 
-    init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?) {
+    init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?,
+         expandedSize: CGFloat = SettingsKey.defaultExpandedSize) {
         let cellRects = MissionLayout.rects(for: groups, origin: origin, in: bounds)
         let expandedValid = groups.contains { $0.id == expanded && $0.windows.count > 1 }
 
@@ -151,15 +162,15 @@ struct ExposeLayout {
 
             if expandedValid && g.id == expanded {
                 // 펼친 상태: 묶음 주변에 미니 격자
-                let region = Self.expandedRegion(around: cell, count: n, bounds: bounds)
                 let labelH: CGFloat = 30
-                let grid = GridLayout.rects(for: g.windows.map { $0.frame.size }, in: region.size, padding: 0, gap: 24, labelH: labelH)
+                let (grid, region) = Self.expandedGrid(for: g.windows.map { $0.frame.size }, around: cell, bounds: bounds,
+                                                          fraction: expandedSize, labelH: labelH)
                 hotAreas[g.id] = region.union(area).insetBy(dx: -24, dy: -24)
                 for (k, w) in g.windows.enumerated() {
                     let thumb = MissionLayout.fit(w.frame.size, in: grid[k], labelH: labelH)
                     slots.append(TileSlot(
                         item: w, groupID: g.id,
-                        rect: thumb.offsetBy(dx: region.minX, dy: region.minY),
+                        rect: thumb,
                         z: 1000 + Double(n - k), opacity: 1, depth: 0,
                         labelStyle: .title, label: w.title.isEmpty ? w.appName : w.title))
                 }
@@ -182,18 +193,27 @@ struct ExposeLayout {
         }
     }
 
-    /// 펼친 그룹이 차지할 영역: 묶음 셀 크기 기준으로 √n 격자, 화면 밖으로 나가지 않게 보정
-    private static func expandedRegion(around cell: CGRect, count n: Int, bounds: CGSize) -> CGRect {
-        let margin: CGFloat = 40, gap: CGFloat = 24
-        let cols = Int(ceil(sqrt(Double(n))))
-        let rows = Int(ceil(Double(n) / Double(cols)))
-        var w = CGFloat(cols) * cell.width * 0.95 + CGFloat(cols - 1) * gap
-        var h = CGFloat(rows) * cell.height * 0.95 + CGFloat(rows - 1) * gap
-        w = min(w, bounds.width - margin * 2)
-        h = min(h, bounds.height - margin * 2)
-        let x = min(max(cell.midX - w / 2, margin), bounds.width - margin - w)
-        let y = min(max(cell.midY - h / 2, margin), bounds.height - margin - h)
-        return CGRect(x: x, y: y, width: w, height: h)
+    /// 펼친 그룹의 격자: 화면의 fraction(가로·세로 비율, 설정값)까지 써서 창을 크게 보여 준다.
+    /// 실제 창보다 커지지 않게 막고, 격자 전체를 묶음 쪽으로 붙여 놓되 화면 밖으로는 나가지 않게 한다.
+    /// 반환: (화면 좌표의 칸들, 칸 전체를 감싸는 영역)
+    private static func expandedGrid(for sizes: [CGSize], around cell: CGRect, bounds: CGSize,
+                                     fraction: CGFloat, labelH: CGFloat) -> ([CGRect], CGRect) {
+        let margin: CGFloat = 40, gap: CGFloat = 28
+        var avail = CGSize(width: min(bounds.width * fraction, bounds.width - margin * 2),
+                           height: min(bounds.height * fraction, bounds.height - margin * 2))
+        // 창이 실제 크기보다 커 보이지 않게: 실제 크기로 격자를 짰을 때 필요한 영역까지만
+        let maxW = sizes.map(\.width).max() ?? 0, maxH = sizes.map(\.height).max() ?? 0
+        let cols = Int(ceil(sqrt(Double(sizes.count))))
+        let rows = Int(ceil(Double(sizes.count) / Double(cols)))
+        avail.width = min(avail.width, maxW * CGFloat(cols) + gap * CGFloat(cols - 1))
+        avail.height = min(avail.height, (maxH + labelH) * CGFloat(rows) + gap * CGFloat(rows - 1))
+
+        let grid = GridLayout.rects(for: sizes, in: avail, padding: 0, gap: gap, labelH: labelH)
+        let box = grid.dropFirst().reduce(grid.first ?? .zero) { $0.union($1) }
+        let x = min(max(cell.midX - box.width / 2, margin), bounds.width - margin - box.width)
+        let y = min(max(cell.midY - box.height / 2, margin), bounds.height - margin - box.height)
+        let dx = x - box.minX, dy = y - box.minY
+        return (grid.map { $0.offsetBy(dx: dx, dy: dy) }, box.offsetBy(dx: dx, dy: dy))
     }
 
     func topSlot(at p: CGPoint) -> TileSlot? {
@@ -223,6 +243,7 @@ struct ExposeView: View {
     let onDismiss: () -> Void
 
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
+    @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
     @State private var expanded: String?
     @State private var pending: String?
     @State private var hovered: CGWindowID?
@@ -232,7 +253,8 @@ struct ExposeView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let layout = ExposeLayout(groups: items.groupedByApp(), origin: origin, bounds: geo.size, expanded: expanded)
+            let layout = ExposeLayout(groups: items.groupedByApp(), origin: origin, bounds: geo.size, expanded: expanded,
+                                      expandedSize: expandedSize)
             ZStack(alignment: .topLeading) {
                 ForEach(layout.slots) { slot in
                     // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.

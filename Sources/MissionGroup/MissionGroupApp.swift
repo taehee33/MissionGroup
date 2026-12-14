@@ -189,6 +189,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
+    @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
     @AppStorage(SettingsKey.thumbnailQuality) private var thumbnailQuality = ThumbnailQuality.high.rawValue
     @AppStorage(SettingsKey.thumbnailCache) private var thumbnailCache = true
     @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
@@ -292,6 +293,15 @@ struct SettingsView: View {
                     }
                 }
                 Text("묶인 그룹 위에 마우스를 이만큼 올려두면 펼쳐집니다. 0이면 즉시 펼쳐지고, 늘리면 마우스로 지나가기만 할 때 실수로 펼쳐지는 걸 막아줍니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("펼친 그룹 크기: 화면의 \(Int((expandedSize * 100).rounded()))%") {
+                    HStack {
+                        Slider(value: $expandedSize, in: 0.3...0.9, step: 0.05)
+                        Button("기본값") { expandedSize = SettingsKey.defaultExpandedSize }
+                            .disabled(expandedSize == SettingsKey.defaultExpandedSize)
+                    }
+                }
+                Text("그룹을 펼쳤을 때 창들이 차지하는 최대 영역입니다. 창이 실제 크기보다 커지지는 않습니다.")
                     .font(.caption).foregroundStyle(.secondary)
                 Picker("썸네일 화질", selection: $thumbnailQuality) {
                     ForEach(ThumbnailQuality.allCases) { Text($0.label).tag($0.rawValue) }

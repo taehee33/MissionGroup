@@ -56,6 +56,7 @@ enum SettingsKey {
     static let fadeMs = "overlay.fadeMs"
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
+    static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
     static let autoCheckUpdates = "update.autoCheck"
     static let lastUpdateCheck = "update.lastCheck"         // Date
     static let skippedVersion = "update.skippedVersion"
@@ -64,6 +65,7 @@ enum SettingsKey {
     static let defaultHoverDelayMs = 150.0   // 일반적인 "멈춤 의도" 감지 기준(100~200ms)의 중간
     static let defaultFadeMs = 100.0         // 열고 닫을 때 페이드 시간
     static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
+    static let defaultExpandedSize = 0.55    // 펼친 그룹: 화면 절반 남짓 (너무 크지도 작지도 않게)
     static let defaultHotkeyKeyCode = kVK_UpArrow
     static let defaultHotkeyModifiers = optionKey | cmdKey
     static let defaultHotkeyDisplay = "⌥+⌘+↑"
@@ -87,6 +89,7 @@ enum SettingsKey {
             fadeMs: defaultFadeMs,
             windowMotion: true,
             showWallpaper: true,
+            expandedSize: defaultExpandedSize,
         ])
     }
 }

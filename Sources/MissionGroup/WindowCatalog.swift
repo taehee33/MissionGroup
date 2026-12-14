@@ -64,7 +64,20 @@ enum WindowCatalog {
                 appName: app.name, bundleID: app.bundle, pid: pid,
                 frame: frame, zIndex: i, appIcon: app.icon, image: image))
         }
-        return result
+        return result.filter { !isPopup($0, among: result) }
+    }
+
+    /// 크롬 다운로드·번역·프로필 말풍선 같은 보조 창: 같은 앱의 큰 창 안에 완전히 들어가 있는 작은 창.
+    /// 이런 창이 맨 앞에 있으면 묶음 대표가 되어 앱 전체가 작게 그려진다.
+    /// 말풍선에도 제목이 붙는 경우가 있어, 제목이 있으면 아주 작을 때(넓이 1/6 미만)만 거른다.
+    private static func isPopup(_ w: WindowItem, among all: [WindowItem]) -> Bool {
+        let area = w.frame.width * w.frame.height
+        let ratio: CGFloat = w.title.isEmpty ? 2 : 6
+        return all.contains { o in
+            o.id != w.id && o.pid == w.pid &&
+            o.frame.width * o.frame.height > area * ratio &&
+            o.frame.insetBy(dx: -1, dy: -1).contains(w.frame)
+        }
     }
 
     /// 우리 앱 창을 제목 막대까지 포함해 그림으로
