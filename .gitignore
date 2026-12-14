@@ -3,3 +3,17 @@ build/
 .swiftpm/
 *.xcodeproj
 .DS_Store
+
+# 비밀값 · 자격 증명 (커밋 금지)
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
