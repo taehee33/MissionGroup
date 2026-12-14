@@ -74,12 +74,8 @@ enum Updater {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "새 버전 MissionGroup \(latest)이 나왔습니다"
-        var info = "지금 쓰는 버전은 \(currentVersion)입니다. 릴리스 페이지에서 DMG를 받아 Applications 폴더의 앱을 바꿔 주세요."
-        if let notes, !notes.isEmpty {
-            let short = notes.split(separator: "\n").prefix(12).joined(separator: "\n")
-            info += "\n\n" + short
-        }
-        a.informativeText = info
+        a.informativeText = "지금 쓰는 버전은 \(currentVersion)입니다."
+        if let notes, let view = releaseNotesView(notes) { a.accessoryView = view }
         a.addButton(withTitle: "다운로드 페이지 열기")
         a.addButton(withTitle: "나중에")
         a.addButton(withTitle: "이 버전 건너뛰기")
@@ -88,6 +84,105 @@ enum Updater {
         case .alertThirdButtonReturn: UserDefaults.standard.set(latest, forKey: SettingsKey.skippedVersion)
         default: break
         }
+    }
+
+    /// 릴리스 노트 마크다운에서 "새로운 점" 부분만 골라 서식 있는 글로 보여 주는 스크롤 영역
+    private static func releaseNotesView(_ markdown: String) -> NSView? {
+        let text = formattedNotes(markdown)
+        guard text.length > 0 else { return nil }
+        let width: CGFloat = 360
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 10))
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 8, height: 8)
+        tv.textContainer?.widthTracksTextView = true
+        tv.textStorage?.setAttributedString(text)
+        tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+        let used = tv.layoutManager?.usedRect(for: tv.textContainer!).height ?? 100
+        let height = min(used + 16, 240)
+        tv.frame.size.height = max(used + 16, height)
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        scroll.hasVerticalScroller = used + 16 > height
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.documentView = tv
+        let box = NSBox(frame: scroll.frame)
+        box.boxType = .custom
+        box.cornerRadius = 8
+        box.borderWidth = 0
+        box.fillColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.15)
+        box.contentViewMargins = .zero
+        box.contentView = scroll
+        return box
+    }
+
+    private static func formattedNotes(_ markdown: String) -> NSAttributedString {
+        let lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // 첫 "## " 섹션(새로운 점)만. 섹션 제목이 없으면 전체에서 설치·해시·서명 줄만 뺀다.
+        var picked: [String] = []
+        if let start = lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            for line in lines[(start + 1)...] {
+                if line.hasPrefix("## ") { break }
+                picked.append(line)
+            }
+        } else {
+            picked = lines.filter { !$0.hasPrefix("SHA-256") && !$0.contains("Generated with") }
+        }
+
+        let body = NSFont.systemFont(ofSize: 12)
+        let bold = NSFont.boldSystemFont(ofSize: 12)
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let out = NSMutableAttributedString()
+        for raw in picked {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            let isBullet = line.hasPrefix("- ") || line.hasPrefix("* ")
+            if isBullet { line.removeFirst(2) }
+            let para = NSMutableParagraphStyle()
+            para.paragraphSpacing = 6
+            para.lineSpacing = 2
+            para.lineBreakStrategy = [.standard, .hangulWordPriority]   // 한글을 단어 중간에서 자르지 않는다
+            if isBullet {
+                para.headIndent = 14
+                para.firstLineHeadIndent = 0
+                para.tabStops = [NSTextTab(textAlignment: .left, location: 14)]
+            }
+            let piece = NSMutableAttributedString(string: isBullet ? "•\t" : "",
+                                                  attributes: [.font: body, .foregroundColor: NSColor.secondaryLabelColor])
+            piece.append(inlineMarkdown(line, body: body, bold: bold, mono: mono))
+            piece.append(NSAttributedString(string: "\n"))
+            piece.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: piece.length))
+            out.append(piece)
+        }
+        if out.length > 0 { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        return out
+    }
+
+    /// **굵게**와 `코드`만 처리. 표준 마크다운 파서는 `**확인…**으로`처럼 닫는 ** 뒤에 한글이 붙으면
+    /// 굵게로 보지 않아서 직접 짝을 맞춘다.
+    private static func inlineMarkdown(_ s: String, body: NSFont, bold: NSFont, mono: NSFont) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let base: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: NSColor.labelColor]
+        var rest = Substring(s)
+        while !rest.isEmpty {
+            if rest.hasPrefix("`"), let end = rest.dropFirst().firstIndex(of: "`") {
+                var attrs = base
+                attrs[.font] = mono
+                attrs[.backgroundColor] = NSColor.quaternaryLabelColor.withAlphaComponent(0.18)
+                out.append(NSAttributedString(string: "\u{2009}" + rest[rest.index(after: rest.startIndex)..<end] + "\u{2009}", attributes: attrs))
+                rest = rest[rest.index(after: end)...]
+            } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
+                out.append(inlineMarkdown(String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]), body: bold, bold: bold, mono: mono))
+                rest = rest[end.upperBound...]
+            } else {
+                let next = rest.dropFirst().firstIndex(where: { $0 == "`" || $0 == "*" }) ?? rest.endIndex
+                out.append(NSAttributedString(string: String(rest[..<next]), attributes: base))
+                rest = rest[next...]
+            }
+        }
+        return out
     }
 
     private static func alert(_ title: String, _ text: String) {

@@ -2,7 +2,7 @@
 # SwiftPM 릴리스 빌드 → build/MissionGroup.app 번들로 묶고 서명
 #
 # 환경변수:
-#   VERSION        CFBundleShortVersionString (기본 0.1.0)
+#   VERSION        CFBundleShortVersionString (기본: 가장 최근 v태그)
 #   BUILD_NUMBER   CFBundleVersion (기본: git 커밋 수)
 #   BUNDLE_ID      번들 ID (기본 io.github.taehee33.MissionGroup)
 #   UNIVERSAL=1    arm64 + x86_64 유니버설 바이너리로 빌드
@@ -11,6 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# 기본값: 가장 최근 v태그 (v0.2.0 → 0.2.0). 태그가 없으면 0.1.0
+VERSION="${VERSION:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.1.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 BUNDLE_ID="${BUNDLE_ID:-io.github.taehee33.MissionGroup}"
