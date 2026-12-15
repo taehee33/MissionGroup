@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.skipQuitConfirm { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
+        alert.icon = AppIcon.image
         alert.messageText = "MissionGroup을 종료할까요?"
         alert.informativeText = "종료하면 단축키, 핫코너, 트랙패드 제스처로 창 보기를 열 수 없습니다."
         alert.addButton(withTitle: "종료")
@@ -76,13 +77,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let policy: NSApplication.ActivationPolicy =
             UserDefaults.standard.bool(forKey: SettingsKey.showDockIcon) ? .regular : .accessory
         guard NSApp.activationPolicy() != policy else { return }
-        // 숨기는 순간 앱이 비활성으로 바뀌어 열려 있던 설정 창이 뒤로 숨으므로 다시 앞으로
-        let front = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }
+        // Dock 아이콘을 숨기면 시스템이 잠시 뒤 앱을 비활성으로 바꿔 열려 있던 설정 창이 다른 앱 뒤로 밀린다.
+        // 뒤로 갔다가 다시 올라오면 깜빡이므로, 전환하는 1초 동안 창을 다른 앱 창보다 위(floating)에 고정해
+        // 아예 뒤로 가지 않게 하고, 비활성으로 바뀌면 조용히 다시 활성화한다.
+        let front = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey && $0.level == .normal }
+        guard policy == .accessory, !front.isEmpty else {
+            NSApp.setActivationPolicy(policy)
+            return
+        }
+        front.forEach { $0.level = .floating }
         NSApp.setActivationPolicy(policy)
-        if !front.isEmpty {
-            DispatchQueue.main.async {
-                NSApp.activate(ignoringOtherApps: true)
-                front.forEach { $0.makeKeyAndOrderFront(nil) }
+
+        let reactivate = {
+            NSApp.activate(ignoringOtherApps: true)
+            front.forEach { $0.makeKeyAndOrderFront(nil) }
+        }
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { _ in DispatchQueue.main.async { MainActor.assumeIsolated { reactivate() } } }
+        // 비활성 알림이 오지 않는 경우 대비
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { reactivate() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated {
+                NotificationCenter.default.removeObserver(observer)
+                front.forEach { $0.level = .normal }
             }
         }
     }
@@ -134,6 +152,14 @@ struct MissionGroupApp: App {
         }
         .menuBarExtraStyle(.menu)
     }
+}
+
+/// 알림창·정보 창에 쓸 앱 아이콘.
+/// 메뉴바 전용 앱은 `NSApp.applicationIconImage`가 빈 기본 아이콘으로 잡히는 경우가 있어
+/// Finder와 같은 방식(번들 경로)으로 읽은 아이콘을 직접 넣는다.
+@MainActor
+enum AppIcon {
+    static let image: NSImage = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
 }
 
 /// 메뉴바 전용 앱에서는 SwiftUI Settings 창이 안 뜨거나 뒤에 숨는 경우가 있어 직접 띄운다.

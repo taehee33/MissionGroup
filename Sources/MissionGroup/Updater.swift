@@ -73,6 +73,7 @@ enum Updater {
     private static func showUpdate(latest: String, page: URL, notes: String?) {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
+        a.icon = AppIcon.image
         a.messageText = "새 버전 MissionGroup \(latest)이 나왔습니다"
         a.informativeText = "지금 쓰는 버전은 \(currentVersion)입니다."
         if let notes, let view = releaseNotesView(notes) { a.accessoryView = view }
@@ -188,6 +189,7 @@ enum Updater {
     private static func alert(_ title: String, _ text: String) {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
+        a.icon = AppIcon.image
         a.messageText = title
         a.informativeText = text
         a.runModal()
@@ -206,6 +208,6 @@ enum About {
             attributes: [.font: NSFont.systemFont(ofSize: 11), .link: Updater.repoURL]))
         let style = NSMutableParagraphStyle(); style.alignment = .center
         credits.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: credits.length))
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationIcon: AppIcon.image])
     }
 }
