@@ -2,38 +2,49 @@ import AppKit
 
 // MARK: - Hot corner
 
-/// 마우스가 지정 모서리에 잠깐 머물면 실행. 30Hz 폴링이라 권한이 필요 없다.
+/// 마우스가 지정 모서리에 잠깐 머물면 실행. 마우스 이동 이벤트로 감지하므로 권한이 필요 없다.
+///
+/// 예전에는 30Hz 타이머로 폴링했는데, 메뉴바 전용 앱은 보이는 창이 없으면 App Nap에 들어가
+/// 타이머가 몇 초 단위로 밀려 모서리에 닿아도 반응하지 않았다. 이제는 이동 이벤트가 올 때만 확인하고,
+/// 모서리에 머무는 짧은 대기 동안만 App Nap을 막아 정확한 시간에 실행한다.
 @MainActor
 final class HotCornerMonitor {
-    private var timer: Timer?
+    private var monitors: [Any] = []
     private var corner: HotCorner = .topLeft
     private var armed = true
-    private var enteredAt: Date?
+    private var dwellTimer: Timer?
+    private var activity: NSObjectProtocol?
     private let onTrigger: () -> Void
 
     private static let tolerance: CGFloat = 3
     private static let dwell: TimeInterval = 0.15
+    private static let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
 
     init(onTrigger: @escaping () -> Void) { self.onTrigger = onTrigger }
 
     func start(corner: HotCorner) {
         self.corner = corner
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
+        guard monitors.isEmpty else { return }
+        // 다른 앱이 앞에 있을 때(global)와 우리 창이 앞에 있을 때(local) 모두 받아야 한다
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: Self.events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.check() }
+        }) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: Self.events, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.check() }
+            return e
+        }) { monitors.append(l) }
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
-        enteredAt = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        cancelDwell()
         armed = true
     }
 
-    private func tick() {
+    private var inCorner: Bool {
         let p = NSEvent.mouseLocation
-        let inCorner = NSScreen.screens.contains { s in
+        return NSScreen.screens.contains { s in
             let f = s.frame
             let c: CGPoint
             switch corner {
@@ -44,17 +55,35 @@ final class HotCornerMonitor {
             }
             return abs(p.x - c.x) <= Self.tolerance && abs(p.y - c.y) <= Self.tolerance
         }
+    }
 
-        guard inCorner else { armed = true; enteredAt = nil; return }
-        guard armed else { return }
-        if let t = enteredAt {
-            if Date().timeIntervalSince(t) >= Self.dwell {
-                armed = false   // 모서리를 벗어났다 다시 들어와야 재실행
-                onTrigger()
-            }
-        } else {
-            enteredAt = Date()
+    private func check() {
+        guard inCorner else { armed = true; cancelDwell(); return }
+        guard armed, dwellTimer == nil else { return }
+        // 모서리에 멈추면 이벤트가 더 오지 않으므로 대기 타이머로 마무리. 그동안만 App Nap을 막는다.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                         reason: "핫코너 대기")
+        let t = Timer(timeInterval: Self.dwell, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dwellEnded() }
         }
+        t.tolerance = 0
+        RunLoop.main.add(t, forMode: .common)
+        dwellTimer = t
+    }
+
+    private func dwellEnded() {
+        let stillThere = inCorner
+        cancelDwell()
+        guard stillThere, armed else { return }
+        armed = false   // 모서리를 벗어났다 다시 들어와야 재실행
+        onTrigger()
+    }
+
+    private func cancelDwell() {
+        dwellTimer?.invalidate()
+        dwellTimer = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
     }
 }
 

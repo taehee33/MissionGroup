@@ -350,14 +350,14 @@ private struct OverlaySettingsTab: View {
                 .pickerStyle(.segmented)
                 .help("바탕화면: 미션 컨트롤처럼 바탕화면을 보여 줍니다. 흐리게·어둡게: 지금 화면을 깔아 둡니다.")
                 if background.wrappedValue == .blur {
-                    SliderRow("흐림 정도", value: $blurAmount, in: 0.1...1, step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
+                    SliderRow("흐림 정도", value: $blurAmount, in: 0.1...1, step: 0.05, scale: 100, unit: "%")
                 }
             }
 
             Section("그룹") {
-                SliderRow("펼침 대기 시간", value: $hoverDelayMs, in: 0...400, step: 10) { "\(Int($0))ms" }
+                SliderRow("펼침 대기 시간", value: $hoverDelayMs, in: 0...400, step: 10, unit: "ms")
                     .help("그룹 위에 마우스를 이만큼 올려 두면 펼쳐집니다. 0이면 즉시, 늘리면 지나가기만 할 때 실수로 펼쳐지지 않습니다.")
-                SliderRow("펼친 그룹 크기", value: $expandedSize, in: 0.3...0.9, step: 0.05) { "화면의 \(Int(($0 * 100).rounded()))%" }
+                SliderRow("펼친 그룹 크기 (화면 대비)", value: $expandedSize, in: 0.3...0.9, step: 0.05, scale: 100, unit: "%")
                     .help("그룹을 펼쳤을 때 창들이 차지하는 최대 영역입니다. 창이 실제 크기보다 커지지는 않습니다.")
             }
 
@@ -365,7 +365,7 @@ private struct OverlaySettingsTab: View {
                 Toggle("창이 제자리에서 모이고 돌아가기", isOn: $windowMotion)
                     .help("열 때 창이 실제 위치에서 격자 자리로 이동하고, 닫을 때 원래 자리로 돌아갑니다.")
                 if !windowMotion {
-                    SliderRow("페이드 시간", value: $fadeMs, in: 0...300, step: 10) { "\(Int($0))ms" }
+                    SliderRow("페이드 시간", value: $fadeMs, in: 0...300, step: 10, unit: "ms")
                         .help("0이면 페이드 없이 바로 나타나고 사라집니다.")
                 }
             }
@@ -394,27 +394,42 @@ private struct OverlaySettingsTab: View {
     }
 }
 
-/// 라벨 + 슬라이더 + 현재 값
+/// 라벨 + 슬라이더 + 직접 입력 칸.
+/// 저장 값에 `scale`을 곱해 보여 준다 (예: 0.55 → 55%). 입력한 값은 범위 안으로 맞춘다.
 private struct SliderRow: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double
-    let format: (Double) -> String
+    let scale: Double
+    let unit: String
 
     init(_ title: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double,
-         format: @escaping (Double) -> String) {
-        self.title = title; _value = value; self.range = range; self.step = step; self.format = format
+         scale: Double = 1, unit: String) {
+        self.title = title; _value = value; self.range = range; self.step = step
+        self.scale = scale; self.unit = unit
+    }
+
+    /// 입력 칸에 보이는 값 (정수)
+    private var shown: Binding<Int> {
+        Binding(
+            get: { Int((value * scale).rounded()) },
+            set: { value = min(max(Double($0) / scale, range.lowerBound), range.upperBound) })
     }
 
     var body: some View {
         LabeledContent(title) {
-            HStack {
+            HStack(spacing: 6) {
                 Slider(value: $value, in: range, step: step)
-                Text(format(value))
+                TextField(title, value: shown, format: .number)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
                     .monospacedDigit()
+                    .frame(width: 48)
+                    .help("\(Int((range.lowerBound * scale).rounded()))~\(Int((range.upperBound * scale).rounded()))\(unit) 사이로 입력하고 return을 누르세요")
+                Text(unit)
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 72, alignment: .trailing)
+                    .frame(width: 24, alignment: .leading)
             }
         }
     }
