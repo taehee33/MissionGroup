@@ -178,158 +178,258 @@ struct MenuContent: View {
     }
 }
 
+/// 설정 창. 자주 바꾸는 것(여는 방법)부터 탭으로 나눠 한 화면에 보이는 양을 줄였다.
 struct SettingsView: View {
     @ObservedObject var mc: MissionControlSettings
 
+    var body: some View {
+        TabView {
+            GeneralSettingsTab()
+                .tabItem { Label("일반", systemImage: "gearshape") }
+            OverlaySettingsTab()
+                .tabItem { Label("창 보기", systemImage: "rectangle.3.group") }
+            SystemSettingsTab(mc: mc)
+                .tabItem { Label("권한·시스템", systemImage: "lock.shield") }
+        }
+        .frame(minWidth: 480, minHeight: 500)
+    }
+}
+
+/// 설정 아래 회색 안내 문구
+private struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.caption).foregroundStyle(.secondary) }
+}
+
+// MARK: - 일반
+
+private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.hotkeyEnabled) private var hotkeyEnabled = true
     @AppStorage(SettingsKey.hotCornerEnabled) private var hotCornerEnabled = false
     @AppStorage(SettingsKey.hotCorner) private var hotCorner = HotCorner.topLeft.rawValue
     @AppStorage(SettingsKey.gestureEnabled) private var gestureEnabled = false
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
-    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
-    @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
-    @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
-    @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
-    @AppStorage(SettingsKey.thumbnailQuality) private var thumbnailQuality = ThumbnailQuality.high.rawValue
-    @AppStorage(SettingsKey.thumbnailCache) private var thumbnailCache = true
-    @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
-    @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
-    @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
     @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
-
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
-    @State private var axPermission = WindowActivator.isTrusted
 
     var body: some View {
         Form {
-            Section {
-                ForEach(MissionControlOption.allCases) { o in
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(o.title) {
-                            Text(mc.isOn(o) ? "켬" : "끔")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(mc.isOn(o) ? Color.accentColor : .secondary)
-                        }
-                        if let note = o.note {
-                            Text(note).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Text("시스템 설정 > 데스크탑 및 Dock > Mission Control의 현재 값입니다. 변경은 시스템 설정에서 해 주세요. 이 창으로 돌아오면 다시 읽어옵니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("시스템 설정에서 변경…") { SystemSettingsOpener.open(MissionControlSettings.settingsURL) }
-            } header: {
-                Label("Mission Control (시스템)", systemImage: "rectangle.3.group")
-            }
-
-            Section {
-                Toggle("단축키로 열기", isOn: $hotkeyEnabled)
+            Section("여는 방법") {
+                Toggle("단축키", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
                     LabeledContent("키 조합") { HotkeyRecorder() }
-                    Text("키 조합 버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘+⇧+Space, ⌃+⌥+M, F5")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .help("버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘+⇧+Space, ⌃+⌥+M, F5")
                 }
-            } header: {
-                Label("단축키", systemImage: "keyboard")
-            }
 
-            Section {
-                Toggle("핫코너로 열기", isOn: $hotCornerEnabled)
+                Toggle("핫코너", isOn: $hotCornerEnabled)
                 if hotCornerEnabled {
                     Picker("모서리", selection: $hotCorner) {
                         ForEach(HotCorner.allCases) { Text($0.label).tag($0.rawValue) }
                     }
-                    Text("시스템 설정 > 데스크탑 및 Dock > 핫 코너…에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다. 그 모서리를 '-'로 바꿔 주세요.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("핫코너 설정 열기") {
-                        SystemSettingsOpener.open("x-apple.systempreferences:com.apple.Desktop-Settings.extension")
-                    }
+                    ConflictNote("시스템 핫 코너에 같은 모서리가 지정돼 있으면 둘 다 실행됩니다.",
+                                 button: "핫 코너 설정",
+                                 url: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")
                 }
-            } header: {
-                Label("핫코너", systemImage: "rectangle.inset.topleft.filled")
-            }
 
-            Section {
-                Toggle("위로 쓸어 열기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
+                Toggle("트랙패드 위로 쓸기 (아래로 쓸면 닫기)", isOn: $gestureEnabled)
                 if gestureEnabled {
                     Picker("손가락 수", selection: $gestureFingers) {
                         Text("세 손가락").tag(3)
                         Text("네 손가락").tag(4)
                     }
                     .pickerStyle(.segmented)
-                    Text("시스템 설정 > 트랙패드 > 추가 제스처 > Mission Control이 같은 손가락 수로 켜져 있으면 둘 다 실행됩니다. 끄거나 다른 손가락 수로 바꿔 주세요.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("트랙패드 설정 열기") {
-                        SystemSettingsOpener.open("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
-                    }
+                    ConflictNote("시스템 Mission Control 제스처가 같은 손가락 수면 둘 다 실행됩니다.",
+                                 button: "트랙패드 설정",
+                                 url: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
                 }
-            } header: {
-                Label("트랙패드 제스처", systemImage: "hand.draw")
             }
 
-            Section("창 보기 화면") {
-                Toggle("창 뒤에 바탕화면 보이기", isOn: $showWallpaper)
-                    .onChange(of: showWallpaper) { _, on in if on { Wallpaper.refresh() } }
-                Text("미션 컨트롤처럼 창들이 모이면 뒤에 바탕화면이 보입니다. 끄면 지금 화면을 흐리게 깝니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !showWallpaper {
-                    Toggle("뒷배경 블러", isOn: $blurBackground)
-                }
-                if !showWallpaper && blurBackground {
-                    LabeledContent("블러 강도: \(Int(blurAmount * 100))%") {
-                        HStack {
-                            Slider(value: $blurAmount, in: 0.1...1, step: 0.05)
-                            Button("기본값") { blurAmount = SettingsKey.defaultBlurAmount }
-                                .disabled(blurAmount == SettingsKey.defaultBlurAmount)
+            Section("앱") {
+                Toggle("로그인 시 실행", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, on in
+                        do {
+                            if on { try SMAppService.mainApp.register() }
+                            else { try SMAppService.mainApp.unregister() }
+                        } catch {
+                            launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
-                }
-                LabeledContent("그룹 펼침 대기 시간: \(Int(hoverDelayMs))ms") {
+                Toggle("자동으로 업데이트 확인", isOn: $autoCheckUpdates)
+                    .help("하루 한 번 새 버전이 있는지 확인합니다")
+                LabeledContent("버전 \(Updater.currentVersion) (\(Updater.buildNumber))") {
                     HStack {
-                        Slider(value: $hoverDelayMs, in: 0...400, step: 10)
-                        Button("기본값") { hoverDelayMs = SettingsKey.defaultHoverDelayMs }
-                            .disabled(hoverDelayMs == SettingsKey.defaultHoverDelayMs)
+                        Link("GitHub", destination: Updater.repoURL)
+                        Button("업데이트 확인") { Updater.checkNow() }
                     }
                 }
-                Text("묶인 그룹 위에 마우스를 이만큼 올려두면 펼쳐집니다. 0이면 즉시 펼쳐지고, 늘리면 마우스로 지나가기만 할 때 실수로 펼쳐지는 걸 막아줍니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("펼친 그룹 크기: 화면의 \(Int((expandedSize * 100).rounded()))%") {
-                    HStack {
-                        Slider(value: $expandedSize, in: 0.3...0.9, step: 0.05)
-                        Button("기본값") { expandedSize = SettingsKey.defaultExpandedSize }
-                            .disabled(expandedSize == SettingsKey.defaultExpandedSize)
-                    }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// 시스템 기능과 겹칠 때의 한 줄 경고 + 해당 시스템 설정 열기
+private struct ConflictNote: View {
+    let text: String
+    let button: String
+    let url: String
+    init(_ text: String, button: String, url: String) {
+        self.text = text; self.button = button; self.url = url
+    }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Note(text)
+            Spacer()
+            Button(button) { SystemSettingsOpener.open(url) }
+                .controlSize(.small)
+        }
+    }
+}
+
+// MARK: - 창 보기
+
+/// 창 뒤 배경. 저장은 기존 두 키(showWallpaper, blurBackground)를 그대로 쓴다.
+private enum OverlayBackground: String, CaseIterable, Identifiable {
+    case wallpaper, blur, dim
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .wallpaper: "바탕화면"
+        case .blur: "흐리게"
+        case .dim: "어둡게"
+        }
+    }
+}
+
+private struct OverlaySettingsTab: View {
+    @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
+    @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
+    @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
+    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
+    @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
+    @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
+    @AppStorage(SettingsKey.fadeMs) private var fadeMs = SettingsKey.defaultFadeMs
+    @AppStorage(SettingsKey.thumbnailQuality) private var thumbnailQuality = ThumbnailQuality.high.rawValue
+    @AppStorage(SettingsKey.thumbnailCache) private var thumbnailCache = true
+
+    /// 이 탭이 바꾸는 키. "기본값으로 되돌리기"가 지운다 (registerDefaults 값으로 돌아감).
+    private static let keys = [
+        SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount,
+        SettingsKey.hoverDelayMs, SettingsKey.expandedSize, SettingsKey.windowMotion,
+        SettingsKey.fadeMs, SettingsKey.thumbnailQuality, SettingsKey.thumbnailCache,
+    ]
+
+    private var background: Binding<OverlayBackground> {
+        Binding(
+            get: { showWallpaper ? .wallpaper : (blurBackground ? .blur : .dim) },
+            set: { b in
+                showWallpaper = b == .wallpaper
+                if b != .wallpaper { blurBackground = b == .blur }
+                if b == .wallpaper { Wallpaper.refresh() }
+            })
+    }
+
+    private var isDefault: Bool {
+        showWallpaper && blurBackground
+            && blurAmount == SettingsKey.defaultBlurAmount
+            && hoverDelayMs == SettingsKey.defaultHoverDelayMs
+            && expandedSize == SettingsKey.defaultExpandedSize
+            && windowMotion
+            && fadeMs == SettingsKey.defaultFadeMs
+            && thumbnailQuality == ThumbnailQuality.high.rawValue
+            && thumbnailCache
+    }
+
+    var body: some View {
+        Form {
+            Section("배경") {
+                Picker("창 뒤 배경", selection: background) {
+                    ForEach(OverlayBackground.allCases) { Text($0.label).tag($0) }
                 }
-                Text("그룹을 펼쳤을 때 창들이 차지하는 최대 영역입니다. 창이 실제 크기보다 커지지는 않습니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .pickerStyle(.segmented)
+                .help("바탕화면: 미션 컨트롤처럼 바탕화면을 보여 줍니다. 흐리게·어둡게: 지금 화면을 깔아 둡니다.")
+                if background.wrappedValue == .blur {
+                    SliderRow("흐림 정도", value: $blurAmount, in: 0.1...1, step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
+                }
+            }
+
+            Section("그룹") {
+                SliderRow("펼침 대기 시간", value: $hoverDelayMs, in: 0...400, step: 10) { "\(Int($0))ms" }
+                    .help("그룹 위에 마우스를 이만큼 올려 두면 펼쳐집니다. 0이면 즉시, 늘리면 지나가기만 할 때 실수로 펼쳐지지 않습니다.")
+                SliderRow("펼친 그룹 크기", value: $expandedSize, in: 0.3...0.9, step: 0.05) { "화면의 \(Int(($0 * 100).rounded()))%" }
+                    .help("그룹을 펼쳤을 때 창들이 차지하는 최대 영역입니다. 창이 실제 크기보다 커지지는 않습니다.")
+            }
+
+            Section("애니메이션") {
+                Toggle("창이 제자리에서 모이고 돌아가기", isOn: $windowMotion)
+                    .help("열 때 창이 실제 위치에서 격자 자리로 이동하고, 닫을 때 원래 자리로 돌아갑니다.")
+                if !windowMotion {
+                    SliderRow("페이드 시간", value: $fadeMs, in: 0...300, step: 10) { "\(Int($0))ms" }
+                        .help("0이면 페이드 없이 바로 나타나고 사라집니다.")
+                }
+            }
+
+            Section("성능") {
                 Picker("썸네일 화질", selection: $thumbnailQuality) {
                     ForEach(ThumbnailQuality.allCases) { Text($0.label).tag($0.rawValue) }
                 }
-                .pickerStyle(.segmented)
-                Text("낮출수록 썸네일이 빨리 채워지는 대신 흐려집니다. 창이 많을 때 효과가 큽니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("창이 제자리에서 움직이는 애니메이션", isOn: $windowMotion)
-                Text("열 때 창이 실제 위치에서 격자 자리로 스르르 이동하고, 닫을 때 원래 자리로 돌아갑니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("열고 닫는 페이드: \(Int(fadeMs))ms") {
-                    HStack {
-                        Slider(value: $fadeMs, in: 0...300, step: 10)
-                        Button("기본값") { fadeMs = SettingsKey.defaultFadeMs }
-                            .disabled(fadeMs == SettingsKey.defaultFadeMs)
-                    }
-                }
-                Text("0이면 페이드 없이 바로 나타나고 사라집니다. 창 이동 애니메이션이 켜져 있으면 쓰이지 않습니다 (미션 컨트롤처럼 배경만 어두워짐).")
-                    .font(.caption).foregroundStyle(.secondary)
+                .help("낮출수록 썸네일이 빨리 채워지는 대신 흐려집니다. 창이 많을 때 효과가 큽니다.")
                 Toggle("이전 썸네일 먼저 보여주기", isOn: $thumbnailCache)
-                Text("닫을 때 썸네일을 작게 남겨 두었다가, 다음에 열 때 새 캡처가 끝날 때까지 먼저 보여줍니다. 그사이 창 내용이 바뀌었으면 잠깐 이전 화면이 보일 수 있습니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .help("새 캡처가 끝날 때까지 지난번 썸네일을 먼저 보여 줍니다. 그사이 창 내용이 바뀌었으면 잠깐 이전 화면이 보일 수 있습니다.")
             }
 
             Section {
-                Button("권한 설정 안내 열기") { PermissionGuide.shared.show() }
+                HStack {
+                    Spacer()
+                    Button("기본값으로 되돌리기") {
+                        Self.keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+                        Wallpaper.refresh()
+                    }
+                    .disabled(isDefault)
+                }
             }
-            Section("권한") {
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// 라벨 + 슬라이더 + 현재 값
+private struct SliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let format: (Double) -> String
+
+    init(_ title: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double,
+         format: @escaping (Double) -> String) {
+        self.title = title; _value = value; self.range = range; self.step = step; self.format = format
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: $value, in: range, step: step)
+                Text(format(value))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 72, alignment: .trailing)
+            }
+        }
+    }
+}
+
+// MARK: - 권한·시스템
+
+private struct SystemSettingsTab: View {
+    @ObservedObject var mc: MissionControlSettings
+    @State private var screenPermission = WindowCatalog.hasScreenCapturePermission
+    @State private var axPermission = WindowActivator.isTrusted
+
+    var body: some View {
+        Form {
+            Section {
                 PermissionRow(
                     title: "화면 기록", detail: "창 썸네일 표시에 필요",
                     granted: screenPermission,
@@ -340,30 +440,36 @@ struct SettingsView: View {
                     granted: axPermission,
                     url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
                 ) { WindowActivator.requestTrust() }
+            } header: {
+                HStack {
+                    Text("권한")
+                    Spacer()
+                    Button("권한 설정 안내…") { PermissionGuide.shared.show() }
+                        .controlSize(.small)
+                }
             }
 
-            Section("일반") {
-                Toggle("로그인 시 실행", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, on in
-                        do {
-                            if on { try SMAppService.mainApp.register() }
-                            else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
-                Toggle("자동으로 업데이트 확인 (하루 한 번)", isOn: $autoCheckUpdates)
-                LabeledContent("버전") {
-                    HStack {
-                        Text("\(Updater.currentVersion) (\(Updater.buildNumber))").foregroundStyle(.secondary)
-                        Button("업데이트 확인") { Updater.checkNow() }
+            Section {
+                ForEach(MissionControlOption.allCases) { o in
+                    LabeledContent {
+                        Text(mc.isOn(o) ? "켬" : "끔")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(mc.isOn(o) ? Color.accentColor : .secondary)
+                    } label: {
+                        Text(o.title)
+                        if let note = o.note { Text(note) }
                     }
                 }
-                Link("GitHub에서 보기", destination: Updater.repoURL)
+            } header: {
+                HStack {
+                    Text("Mission Control (시스템 설정, 읽기 전용)")
+                    Spacer()
+                    Button("시스템 설정에서 변경…") { SystemSettingsOpener.open(MissionControlSettings.settingsURL) }
+                        .controlSize(.small)
+                }
             }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 480, minHeight: 500)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
     }
@@ -374,6 +480,7 @@ struct SettingsView: View {
         axPermission = WindowActivator.isTrusted
     }
 }
+
 
 struct PermissionRow: View {
     let title: String
