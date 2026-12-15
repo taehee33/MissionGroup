@@ -2,22 +2,19 @@ import AppKit
 
 // MARK: - Hot corner
 
-/// 마우스가 지정 모서리에 잠깐 머물면 실행. 마우스 이동 이벤트로 감지하므로 권한이 필요 없다.
+/// macOS 핫코너처럼 마우스가 지정 모서리에 닿는 즉시 실행. 마우스 이동 이벤트로 감지해 권한이 필요 없다.
 ///
-/// 예전에는 30Hz 타이머로 폴링했는데, 메뉴바 전용 앱은 보이는 창이 없으면 App Nap에 들어가
-/// 타이머가 몇 초 단위로 밀려 모서리에 닿아도 반응하지 않았다. 이제는 이동 이벤트가 올 때만 확인하고,
-/// 모서리에 머무는 짧은 대기 동안만 App Nap을 막아 정확한 시간에 실행한다.
+/// - 폴링 타이머를 쓰지 않는다: 메뉴바 전용 앱은 보이는 창이 없으면 App Nap에 들어가 타이머가 몇 초씩 밀린다.
+/// - 마우스가 실제로 멈춰 서는 모서리만 인정한다. 여러 모니터에서 옆·위에 다른 화면이 붙은 모서리는
+///   커서가 그대로 넘어가 버려 지나가는 순간에만 우연히 걸리거나 실수로 열리므로 제외한다 (macOS와 같은 동작).
 @MainActor
 final class HotCornerMonitor {
     private var monitors: [Any] = []
     private var corner: HotCorner = .topLeft
     private var armed = true
-    private var dwellTimer: Timer?
-    private var activity: NSObjectProtocol?
     private let onTrigger: () -> Void
 
-    private static let tolerance: CGFloat = 3
-    private static let dwell: TimeInterval = 0.15
+    nonisolated private static let tolerance: CGFloat = 2
     private static let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
 
     init(onTrigger: @escaping () -> Void) { self.onTrigger = onTrigger }
@@ -38,52 +35,32 @@ final class HotCornerMonitor {
     func stop() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        cancelDwell()
         armed = true
     }
 
-    private var inCorner: Bool {
-        let p = NSEvent.mouseLocation
-        return NSScreen.screens.contains { s in
-            let f = s.frame
-            let c: CGPoint
-            switch corner {
-            case .topLeft: c = CGPoint(x: f.minX, y: f.maxY)
-            case .topRight: c = CGPoint(x: f.maxX, y: f.maxY)
-            case .bottomLeft: c = CGPoint(x: f.minX, y: f.minY)
-            case .bottomRight: c = CGPoint(x: f.maxX, y: f.minY)
-            }
-            return abs(p.x - c.x) <= Self.tolerance && abs(p.y - c.y) <= Self.tolerance
-        }
-    }
-
     private func check() {
-        guard inCorner else { armed = true; cancelDwell(); return }
-        guard armed, dwellTimer == nil else { return }
-        // 모서리에 멈추면 이벤트가 더 오지 않으므로 대기 타이머로 마무리. 그동안만 App Nap을 막는다.
-        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
-                                                         reason: "핫코너 대기")
-        let t = Timer(timeInterval: Self.dwell, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dwellEnded() }
+        guard Self.isInCorner(corner, mouse: NSEvent.mouseLocation, screens: NSScreen.screens.map(\.frame)) else {
+            armed = true
+            return
         }
-        t.tolerance = 0
-        RunLoop.main.add(t, forMode: .common)
-        dwellTimer = t
-    }
-
-    private func dwellEnded() {
-        let stillThere = inCorner
-        cancelDwell()
-        guard stillThere, armed else { return }
+        guard armed else { return }
         armed = false   // 모서리를 벗어났다 다시 들어와야 재실행
         onTrigger()
     }
 
-    private func cancelDwell() {
-        dwellTimer?.invalidate()
-        dwellTimer = nil
-        if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        activity = nil
+    /// 마우스가 어느 화면의 `corner` 모서리에 멈춰 있는지. 그 모서리 바깥 가로·세로 방향에
+    /// 다른 화면이 있으면(커서가 넘어갈 수 있으면) 모서리로 치지 않는다.
+    nonisolated static func isInCorner(_ corner: HotCorner, mouse p: CGPoint, screens: [CGRect]) -> Bool {
+        screens.contains { f in
+            let left = corner == .topLeft || corner == .bottomLeft
+            let top = corner == .topLeft || corner == .topRight
+            let c = CGPoint(x: left ? f.minX : f.maxX, y: top ? f.maxY : f.minY)
+            guard abs(p.x - c.x) <= tolerance, abs(p.y - c.y) <= tolerance else { return false }
+            // 모서리 바로 바깥(가로 방향, 세로 방향)에 다른 화면이 있는지
+            let outX = CGPoint(x: left ? f.minX - 1 : f.maxX + 1, y: top ? f.maxY - 1 : f.minY + 1)
+            let outY = CGPoint(x: left ? f.minX + 1 : f.maxX - 1, y: top ? f.maxY + 1 : f.minY - 1)
+            return !screens.contains { $0 != f && ($0.contains(outX) || $0.contains(outY)) }
+        }
     }
 }
 

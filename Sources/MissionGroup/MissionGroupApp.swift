@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        characters: nil), forKey: SettingsKey.hotkeyDisplay)
         }
         syncTriggers()
+        applyDockIcon()
         // 첫 창 보기가 느리지 않도록 패널과 ScreenCaptureKit 연결을 미리 준비
         DispatchQueue.main.async {
             OverlayController.shared.prepare()
@@ -67,7 +68,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { MainMenu.install() }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.syncTriggers() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.syncTriggers(); self?.applyDockIcon() } }
+    }
+
+    /// 설정에 맞춰 Dock 아이콘을 보이거나 숨긴다 (Info.plist의 LSUIElement로 기본은 숨김).
+    private func applyDockIcon() {
+        let policy: NSApplication.ActivationPolicy =
+            UserDefaults.standard.bool(forKey: SettingsKey.showDockIcon) ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        // 숨기는 순간 앱이 비활성으로 바뀌어 열려 있던 설정 창이 뒤로 숨으므로 다시 앞으로
+        let front = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }
+        NSApp.setActivationPolicy(policy)
+        if !front.isEmpty {
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                front.forEach { $0.makeKeyAndOrderFront(nil) }
+            }
+        }
     }
 
     /// 설정 값에 맞춰 단축키 / 핫코너 / 제스처를 켜고 끈다
@@ -127,19 +144,39 @@ final class SettingsWindow {
 
     func show() {
         if window == nil {
-            let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered, defer: false)
+            // macOS 기본 앱 설정창처럼 창 상단 툴바에 아이콘 탭을 둔다
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+            // 탭 이름(없으면 "Untitled") 대신 고정 제목을 쓴다
+            tabs.canPropagateSelectedChildViewControllerTitle = false
+            tabs.addTabViewItem(Self.tab("일반", icon: "gearshape", GeneralSettingsTab()))
+            tabs.addTabViewItem(Self.tab("창 보기", icon: "rectangle.3.group", OverlaySettingsTab()))
+            tabs.addTabViewItem(Self.tab("권한·시스템", icon: "lock.shield",
+                                         SystemSettingsTab(mc: MissionControlSettings.shared)))
+            let w = NSWindow(contentViewController: tabs)
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.toolbarStyle = .preference
             w.title = "MissionGroup 설정"
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: SettingsView(mc: MissionControlSettings.shared))
-            w.setContentSize(NSSize(width: 480, height: 640))
+            w.setContentSize(Self.size)
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private static let size = NSSize(width: 500, height: 600)
+
+    private static func tab(_ label: String, icon: String, _ view: some View) -> NSTabViewItem {
+        let host = NSHostingController(rootView: view.frame(minWidth: 460, minHeight: 420))
+        // 탭을 바꿀 때 창 크기가 내용 따라 출렁이지 않도록 모든 탭을 같은 크기로
+        host.sizingOptions = []
+        host.preferredContentSize = size
+        let item = NSTabViewItem(viewController: host)
+        item.label = label
+        item.image = NSImage(systemSymbolName: icon, accessibilityDescription: label)
+        return item
     }
 }
 
@@ -178,23 +215,6 @@ struct MenuContent: View {
     }
 }
 
-/// 설정 창. 자주 바꾸는 것(여는 방법)부터 탭으로 나눠 한 화면에 보이는 양을 줄였다.
-struct SettingsView: View {
-    @ObservedObject var mc: MissionControlSettings
-
-    var body: some View {
-        TabView {
-            GeneralSettingsTab()
-                .tabItem { Label("일반", systemImage: "gearshape") }
-            OverlaySettingsTab()
-                .tabItem { Label("창 보기", systemImage: "rectangle.3.group") }
-            SystemSettingsTab(mc: mc)
-                .tabItem { Label("권한·시스템", systemImage: "lock.shield") }
-        }
-        .frame(minWidth: 480, minHeight: 500)
-    }
-}
-
 /// 설정 아래 회색 안내 문구
 private struct Note: View {
     let text: String
@@ -211,6 +231,7 @@ private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.gestureEnabled) private var gestureEnabled = false
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
     @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
+    @AppStorage(SettingsKey.showDockIcon) private var showDockIcon = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -255,6 +276,8 @@ private struct GeneralSettingsTab: View {
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
+                Toggle("Dock에 아이콘 보이기", isOn: $showDockIcon)
+                    .help("끄면 메뉴 막대에만 나타납니다")
                 Toggle("자동으로 업데이트 확인", isOn: $autoCheckUpdates)
                     .help("하루 한 번 새 버전이 있는지 확인합니다")
                 LabeledContent("버전 \(Updater.currentVersion) (\(Updater.buildNumber))") {
@@ -421,11 +444,17 @@ private struct SliderRow: View {
         LabeledContent(title) {
             HStack(spacing: 6) {
                 Slider(value: $value, in: range, step: step)
+                // 그룹형 폼은 입력 칸 테두리를 지워 그냥 글자처럼 보이므로 상자를 직접 그린다
                 TextField(title, value: shown, format: .number)
                     .labelsHidden()
+                    .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
-                    .frame(width: 48)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .frame(width: 56)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor)))
                     .help("\(Int((range.lowerBound * scale).rounded()))~\(Int((range.upperBound * scale).rounded()))\(unit) 사이로 입력하고 return을 누르세요")
                 Text(unit)
                     .foregroundStyle(.secondary)

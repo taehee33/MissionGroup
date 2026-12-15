@@ -57,6 +57,7 @@ enum SettingsKey {
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
     static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
+    static let showDockIcon = "app.showDockIcon"
     static let autoCheckUpdates = "update.autoCheck"
     static let lastUpdateCheck = "update.lastCheck"         // Date
     static let skippedVersion = "update.skippedVersion"
@@ -72,6 +73,7 @@ enum SettingsKey {
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
+            showDockIcon: false,
             autoCheckUpdates: true,
             hotkeyEnabled: true,
             hotkeyKeyCode: defaultHotkeyKeyCode,
