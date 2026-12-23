@@ -18,7 +18,9 @@ enum WindowActivator {
     /// 앱 활성화는 메인에서 우리 활성 상태를 명시적으로 넘겨준 뒤(yieldActivation) 요청한다.
     /// (그냥 activate만 하면 macOS 14+ 협조적 활성화에서 전환이 늦거나 애매하게 끝나,
     ///  오버레이를 치울 때 우리 앱이 아직 활성 상태라 설정 창이 대신 맨 앞으로 튀어나왔다)
-    static func focusInBackground(_ item: WindowItem) {
+    /// fromInactiveApp: 우리 앱이 비활성일 때(Dock 미리보기). 넘겨줄 활성 상태가 없어 activate 요청이
+    /// 무시될 수 있으므로, 손쉬운 사용으로 상대 앱을 직접 맨 앞으로 만든다.
+    static func focusInBackground(_ item: WindowItem, fromInactiveApp: Bool = false) {
         if item.pid == ProcessInfo.processInfo.processIdentifier {
             DispatchQueue.main.async { focus(item) }
             return
@@ -36,6 +38,7 @@ enum WindowActivator {
                 AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
+            if fromInactiveApp { AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
             DispatchQueue.main.async {
                 NSApp.yieldActivation(to: app)
                 app.activate()

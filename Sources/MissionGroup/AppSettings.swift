@@ -57,6 +57,11 @@ enum SettingsKey {
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
     static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
+    static let dockPreviewEnabled = "dockPreview.enabled"
+    static let dockPreviewDelayMs = "dockPreview.delayMs"
+    static let dockPreviewSize = "dockPreview.size"         // 썸네일 높이 (pt)
+    static let dockPreviewKeepDock = "dockPreview.keepDock"
+    static let dockPreviewRestoreAutoHide = "dockPreview.restoreAutoHide"  // 내부용: 자동 숨김을 되돌려야 함
     static let showDockIcon = "app.showDockIcon"
     static let autoCheckUpdates = "update.autoCheck"
     static let lastUpdateCheck = "update.lastCheck"         // Date
@@ -67,12 +72,18 @@ enum SettingsKey {
     static let defaultFadeMs = 100.0         // 열고 닫을 때 페이드 시간
     static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
     static let defaultExpandedSize = 0.55    // 펼친 그룹: 화면 절반 남짓 (너무 크지도 작지도 않게)
+    static let defaultDockPreviewDelayMs = 150.0
+    static let defaultDockPreviewSize = 130.0
     static let defaultHotkeyKeyCode = kVK_UpArrow
     static let defaultHotkeyModifiers = optionKey | cmdKey
     static let defaultHotkeyDisplay = "⌥+⌘+↑"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
+            dockPreviewEnabled: false,
+            dockPreviewKeepDock: true,
+            dockPreviewDelayMs: defaultDockPreviewDelayMs,
+            dockPreviewSize: defaultDockPreviewSize,
             showDockIcon: false,
             autoCheckUpdates: true,
             hotkeyEnabled: true,

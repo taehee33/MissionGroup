@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
+    func applicationWillTerminate(_ notification: Notification) { DockAutoHideHold.end() }
+
     /// 이미 실행 중일 때 Finder/Spotlight/Launchpad에서 앱을 다시 열면 설정 창 표시
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         SettingsWindow.shared.show()
@@ -37,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsKey.registerDefaults()
+        DockAutoHideHold.prepare()
         // 특수키는 표시 문자열을 현재 규칙으로 다시 계산 (예전 버전의 "?"·"Page Up" 표시 정리)
         let d = UserDefaults.standard
         let code = d.integer(forKey: SettingsKey.hotkeyKeyCode)
@@ -131,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotCorner.stop()
         }
 
+        // Dock 미리보기
+        DockPreviewController.shared.setEnabled(d.bool(forKey: SettingsKey.dockPreviewEnabled))
+
         // 여러 손가락 쓸기
         ThreeFingerSwipeMonitor.fingers = Int32(d.integer(forKey: SettingsKey.gestureFingers) == 3 ? 3 : 4)
         if d.bool(forKey: SettingsKey.gestureEnabled) {
@@ -177,6 +183,7 @@ final class SettingsWindow {
             tabs.canPropagateSelectedChildViewControllerTitle = false
             tabs.addTabViewItem(Self.tab("일반", icon: "gearshape", GeneralSettingsTab()))
             tabs.addTabViewItem(Self.tab("창 보기", icon: "rectangle.3.group", OverlaySettingsTab()))
+            tabs.addTabViewItem(Self.tab("Dock 미리보기", icon: "dock.rectangle", DockPreviewSettingsTab()))
             tabs.addTabViewItem(Self.tab("권한·시스템", icon: "lock.shield",
                                          SystemSettingsTab(mc: MissionControlSettings.shared)))
             let w = NSWindow(contentViewController: tabs)
@@ -436,6 +443,49 @@ private struct OverlaySettingsTab: View {
                         Wallpaper.refresh()
                     }
                     .disabled(isDefault)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Dock 미리보기
+
+private struct DockPreviewSettingsTab: View {
+    @AppStorage(SettingsKey.dockPreviewEnabled) private var enabled = false
+    @AppStorage(SettingsKey.dockPreviewKeepDock) private var keepDock = true
+    @AppStorage(SettingsKey.dockPreviewDelayMs) private var delayMs = SettingsKey.defaultDockPreviewDelayMs
+    @AppStorage(SettingsKey.dockPreviewSize) private var size = SettingsKey.defaultDockPreviewSize
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Dock 아이콘에 마우스를 올리면 창 미리보기", isOn: $enabled)
+                    .onChange(of: enabled) { _, on in
+                        if on, !PermissionGuide.allGranted { PermissionGuide.shared.show() }
+                    }
+                Note("지금 데스크탑에 보이는 창만 나옵니다. DockDoor 같은 앱을 함께 쓰면 미리보기가 둘 다 뜰 수 있습니다.")
+            }
+            if enabled {
+                Section("표시") {
+                    Toggle("미리보기에 마우스가 있는 동안 Dock 유지", isOn: $keepDock)
+                        .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 미리보기가 닫히면 되돌립니다.")
+                    SliderRow("대기 시간", value: $delayMs, in: 0...1000, step: 50, unit: "ms")
+                        .help("아이콘 위에 마우스를 이만큼 올려 두면 나타납니다. 늘리면 지나가기만 할 때 뜨지 않습니다.")
+                    SliderRow("썸네일 높이", value: $size, in: 80...240, step: 10, unit: "pt")
+                        .help("창이 많아 화면을 넘으면 자동으로 줄어듭니다.")
+                }
+                Section {
+                    HStack {
+                        Spacer()
+                        Button("기본값으로 되돌리기") {
+                            delayMs = SettingsKey.defaultDockPreviewDelayMs
+                            size = SettingsKey.defaultDockPreviewSize
+                            keepDock = true
+                        }
+                        .disabled(delayMs == SettingsKey.defaultDockPreviewDelayMs && size == SettingsKey.defaultDockPreviewSize && keepDock)
+                    }
                 }
             }
         }
