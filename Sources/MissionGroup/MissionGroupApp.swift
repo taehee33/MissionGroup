@@ -458,6 +458,16 @@ private struct DockPreviewSettingsTab: View {
     @AppStorage(SettingsKey.dockPreviewDelayMs) private var delayMs = SettingsKey.defaultDockPreviewDelayMs
     @AppStorage(SettingsKey.dockPreviewSize) private var size = SettingsKey.defaultDockPreviewSize
 
+    @AppStorage(SettingsKey.dockPreviewWidth) private var width = SettingsKey.defaultDockPreviewWidth
+    @AppStorage(SettingsKey.dockPreviewPanelWidth) private var panelWidth = SettingsKey.defaultDockPreviewPanelWidth
+    @AppStorage(SettingsKey.dockPreviewPanelHeight) private var panelHeight = SettingsKey.defaultDockPreviewPanelHeight
+
+    private var isDefault: Bool {
+        keepDock && delayMs == SettingsKey.defaultDockPreviewDelayMs
+            && size == SettingsKey.defaultDockPreviewSize && width == SettingsKey.defaultDockPreviewWidth
+            && panelWidth == SettingsKey.defaultDockPreviewPanelWidth && panelHeight == SettingsKey.defaultDockPreviewPanelHeight
+    }
+
     var body: some View {
         Form {
             Section {
@@ -465,7 +475,7 @@ private struct DockPreviewSettingsTab: View {
                     .onChange(of: enabled) { _, on in
                         if on, !PermissionGuide.allGranted { PermissionGuide.shared.show() }
                     }
-                Note("지금 데스크탑에 보이는 창만 나옵니다. DockDoor 같은 앱을 함께 쓰면 미리보기가 둘 다 뜰 수 있습니다.")
+                Note("지금 데스크탑의 창과 최소화된 창이 나옵니다. DockDoor 같은 앱을 함께 쓰면 미리보기가 둘 다 뜰 수 있습니다.")
             }
             if enabled {
                 Section("표시") {
@@ -473,8 +483,16 @@ private struct DockPreviewSettingsTab: View {
                         .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 미리보기가 닫히면 되돌립니다.")
                     SliderRow("대기 시간", value: $delayMs, in: 0...1000, step: 50, unit: "ms")
                         .help("아이콘 위에 마우스를 이만큼 올려 두면 나타납니다. 늘리면 지나가기만 할 때 뜨지 않습니다.")
-                    SliderRow("썸네일 높이", value: $size, in: 80...240, step: 10, unit: "pt")
-                        .help("창이 많아 화면을 넘으면 자동으로 줄어듭니다.")
+                }
+                Section("크기") {
+                    SliderRow("썸네일 높이", value: $size, in: 80...400, step: 10, unit: "pt")
+                        .help("창 하나의 썸네일 높이입니다. 창이 많아 패널 최대 크기를 넘으면 자동으로 줄어듭니다.")
+                    SliderRow("썸네일 최대 너비", value: $width, in: 100...600, step: 10, unit: "pt")
+                        .help("가로로 긴 창이 이보다 넓어지지 않게 합니다. 창의 가로세로 비율은 유지됩니다.")
+                    SliderRow("패널 최대 너비 (화면 대비)", value: $panelWidth, in: 0.3...0.95, step: 0.05, scale: 100, unit: "%")
+                        .help("창이 많아 이 너비를 넘으면 다음 줄로 내려갑니다.")
+                    SliderRow("패널 최대 높이 (화면 대비)", value: $panelHeight, in: 0.2...0.75, step: 0.05, scale: 100, unit: "%")
+                        .help("이 높이를 넘으면 썸네일을 줄입니다.")
                 }
                 Section {
                     HStack {
@@ -482,9 +500,12 @@ private struct DockPreviewSettingsTab: View {
                         Button("기본값으로 되돌리기") {
                             delayMs = SettingsKey.defaultDockPreviewDelayMs
                             size = SettingsKey.defaultDockPreviewSize
+                            width = SettingsKey.defaultDockPreviewWidth
+                            panelWidth = SettingsKey.defaultDockPreviewPanelWidth
+                            panelHeight = SettingsKey.defaultDockPreviewPanelHeight
                             keepDock = true
                         }
-                        .disabled(delayMs == SettingsKey.defaultDockPreviewDelayMs && size == SettingsKey.defaultDockPreviewSize && keepDock)
+                        .disabled(isDefault)
                     }
                 }
             }

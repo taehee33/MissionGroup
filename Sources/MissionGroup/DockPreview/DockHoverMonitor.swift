@@ -5,6 +5,9 @@ import ApplicationServices
 struct DockHover: Equatable {
     let title: String
     let bundleID: String
+    let url: URL
+    /// Dock이 실행 중으로 표시하는지 (아이콘 아래 점)
+    let isRunning: Bool
     /// 전역 CG 좌표 (주 디스플레이 좌상단 원점)
     let iconFrame: CGRect
 }
@@ -117,7 +120,8 @@ final class DockHoverMonitor {
               let url: URL = Self.value(item, kAXURLAttribute),
               let bundleID = Bundle(url: url)?.bundleIdentifier,
               let frame = Self.frame(item) else { return nil }
-        return DockHover(title: Self.value(item, kAXTitleAttribute) ?? "", bundleID: bundleID, iconFrame: frame)
+        return DockHover(title: Self.value(item, kAXTitleAttribute) ?? "", bundleID: bundleID, url: url,
+                         isRunning: Self.value(item, "AXIsApplicationRunning") ?? false, iconFrame: frame)
     }
 
     private static func value<T>(_ e: AXUIElement, _ key: String) -> T? {

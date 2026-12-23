@@ -11,6 +11,7 @@ struct WindowItem: Identifiable {
     let zIndex: Int            // 0 = 가장 앞
     let appIcon: NSImage?      // 렌더링마다 조회하지 않도록 목록 만들 때 한 번만
     var image: CGImage?
+    var isMinimized = false
 }
 
 enum WindowCatalog {
@@ -90,15 +91,53 @@ enum WindowCatalog {
         return rep.cgImage
     }
 
+    /// 앱의 창이 지금 보이지 않는 다른 데스크탑(전체 화면 포함)에 있는지.
+    /// 비공개 함수를 쓰며, 찾지 못하면 false.
+    static func hasWindowOnOtherSpace(pid: pid_t) -> Bool {
+        guard let spaces = spaceFunctions,
+              let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return list.contains { info in
+            guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  info[kCGWindowLayer as String] as? Int == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let bd = info[kCGWindowBounds as String] as? NSDictionary,
+                  let f = CGRect(dictionaryRepresentation: bd), f.width >= 150, f.height >= 100 else { return false }
+            let other = spaces.copy(spaces.connection(), 6, [id] as CFArray)?.takeRetainedValue() as? [Int]   // 6 = 현재가 아닌 데스크탑
+            return other?.isEmpty == false
+        }
+    }
+
+    private typealias ConnectionFn = @convention(c) () -> Int32
+    private typealias CopySpacesFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private static let spaceFunctions: (connection: ConnectionFn, copy: CopySpacesFn)? = {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
+              let c = dlsym(h, "CGSMainConnectionID"), let s = dlsym(h, "CGSCopySpacesForWindows") else { return nil }
+        return (unsafeBitCast(c, to: ConnectionFn.self), unsafeBitCast(s, to: CopySpacesFn.self))
+    }()
+
+    /// 최소화된 창과 다른 데스크탑의 창까지, 지금 존재하는 모든 창 번호
+    static func allWindowIDs() -> Set<CGWindowID> {
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return Set(list.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+    }
+
     /// 캡처에 쓸 SCWindow (창 번호 → SCWindow)
-    static func shareableWindows() async throws -> [CGWindowID: SCWindow] {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    /// includeOffscreen: 최소화된 창처럼 화면에 없는 창도 포함
+    static func shareableWindows(includeOffscreen: Bool = false) async throws -> [CGWindowID: SCWindow] {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: !includeOffscreen)
         var m: [CGWindowID: SCWindow] = [:]
-        for w in content.windows where w.isOnScreen && w.windowLayer == 0 { m[w.windowID] = w }
+        for w in content.windows where (includeOffscreen || w.isOnScreen) && w.windowLayer == 0 { m[w.windowID] = w }
         return m
     }
 
     /// maxSide: 썸네일 긴 변의 최대 픽셀 수
+    /// 완전히 투명하게 찍히면(최소화된 창에서 있을 수 있음) nil
+    static func captureIfVisible(_ window: SCWindow, maxSide: CGFloat) async -> CGImage? {
+        guard let img = try? await capture(window, maxSide: maxSide) else { return nil }
+        return opaque(img) == nil ? nil : img
+    }
+
     static func capture(_ window: SCWindow, maxSide: CGFloat = 900) async throws -> CGImage {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
