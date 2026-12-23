@@ -45,7 +45,7 @@ struct TileSlot: Identifiable {
     let depth: Int            // 접힌 묶음에서 뒤로 몇 번째 카드인지 (0 = 맨 앞)
     let labelStyle: Label
     let label: String
-    /// 접힌 묶음의 맨 앞 카드에 표시할 창 개수 (2개 이상일 때만, 아니면 0)
+    /// 접힌 묶음의 앱 이름 옆에 표시할 창 개수 (2개 이상일 때만, 아니면 0)
     var count = 0
     var id: CGWindowID { item.id }
     /// 클릭·호버를 받는 영역. 펼친 창은 아래 제목까지 포함해, 제목을 눌렀을 때 뒤의 흐려진 창이 대신 골라지지 않게 한다.
@@ -379,14 +379,6 @@ struct TileView: View {
                     .opacity(chrome ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .overlay(alignment: .topTrailing) {
-                if slot.count > 1 {
-                    CountBadge(count: slot.count)
-                        .offset(x: 10, y: -10)
-                        .opacity(chrome ? 1 : 0)
-                        .allowsHitTesting(false)
-                }
-            }
             .scaleEffect(highlighted ? 1.03 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: highlighted)
     }
@@ -402,11 +394,14 @@ struct TileView: View {
                         .frame(width: Self.iconSize, height: Self.iconSize)
                         .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                 }
-                Text(slot.label)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(slot.label)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
+                        .lineLimit(1)
+                    if slot.count > 1 { CountBadge(count: slot.count) }
+                }
             }
         case .title:
             HStack(spacing: 6) {
@@ -433,20 +428,18 @@ struct TileView: View {
     }
 }
 
-/// 접힌 묶음에 창이 몇 개 있는지 (카드는 최대 3장만 보이므로)
+/// 접힌 묶음에 창이 몇 개 있는지 (카드는 최대 3장만 보이므로).
+/// 모서리에 숫자만 두면 알림 개수처럼 보여, 앱 이름 옆에 글자로 쓴다.
 struct CountBadge: View {
     let count: Int
 
     var body: some View {
-        Text("\(count)")
-            .font(.system(size: 13, weight: .semibold))
+        Text("창 \(count)개")
+            .font(.system(size: 12, weight: .medium))
             .monospacedDigit()
-            .foregroundStyle(.white)
+            .foregroundStyle(.white.opacity(0.9))
             .padding(.horizontal, 7)
-            .frame(minWidth: 26, minHeight: 26)
-            .background(Capsule().fill(Color(white: 0.16)))
-            .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
-            .fixedSize()
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.black.opacity(0.45)))
     }
 }
