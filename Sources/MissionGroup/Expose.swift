@@ -435,10 +435,10 @@ struct CountBadge: View {
 
     var body: some View {
         Text("창 \(count)개")
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 14, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .padding(.vertical, 1)
             .background(Capsule().fill(.black.opacity(0.45)))
     }
