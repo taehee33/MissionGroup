@@ -40,11 +40,13 @@ struct TileSlot: Identifiable {
     let groupID: String
     /// 썸네일이 그려지는 영역 그대로 (라벨은 이 영역 아래에 따로 그린다)
     let rect: CGRect
-    let z: Double
-    let opacity: Double
+    var z: Double
+    var opacity: Double
     let depth: Int            // 접힌 묶음에서 뒤로 몇 번째 카드인지 (0 = 맨 앞)
     let labelStyle: Label
     let label: String
+    /// 접힌 묶음의 앱 이름 옆에 표시할 창 개수 (2개 이상일 때만, 아니면 0)
+    var count = 0
     var id: CGWindowID { item.id }
     /// 클릭·호버를 받는 영역. 펼친 창은 아래 제목까지 포함해, 제목을 눌렀을 때 뒤의 흐려진 창이 대신 골라지지 않게 한다.
     var hitRect: CGRect {
@@ -147,15 +149,39 @@ struct ExposeLayout {
     private(set) var cells: [String: CGRect] = [:]
     private(set) var hotAreas: [String: CGRect] = [:]
     private var multi: Set<String> = []
+    /// 실제로 펼쳐져 있는 묶음
+    private(set) var expandedID: String?
 
     static let maxStackDepth = 2   // 맨 앞 카드 뒤로 보이는 카드 수
     static let stackShift: CGFloat = 20
     static let titleRoom: CGFloat = 30   // 펼친 창 아래 제목 자리
 
-    init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?,
+    /// 검색 중(`matches`가 있을 때)에는 맞는 창만 하나씩 따로 늘어놓는다. 묶어 두면 뒤에 쌓인 창을 키보드로 고를 수 없다
+    /// (스페이스가 글자로 쓰이므로). 맞지 않는 창도 투명한 채 원래 자리에 남겨 두어, 닫을 때 제자리로 돌아가며 나타난다.
+    init(items: [WindowItem], matches: Set<CGWindowID>?, origin: CGPoint, bounds: CGSize, expanded: String?,
          expandedSize: CGFloat = SettingsKey.defaultExpandedSize) {
+        guard let matches else {
+            self.init(groups: items.groupedByApp(), origin: origin, bounds: bounds, expanded: expanded, expandedSize: expandedSize)
+            return
+        }
+        let found = items.filter { matches.contains($0.id) }
+            .map { AppGroup(id: "window:\($0.id)", appName: $0.appName, windows: [$0]) }
+        self.init(groups: found, origin: origin, bounds: bounds, expanded: nil, expandedSize: expandedSize, titled: true)
+        let rest = ExposeLayout(groups: items.groupedByApp(), origin: origin, bounds: bounds, expanded: nil)
+        slots += rest.slots.filter { !matches.contains($0.id) }.map { s in
+            var s = s
+            s.opacity = 0
+            s.z = -1
+            return s
+        }
+    }
+
+    /// titled: 앱 이름 대신 창 제목을 붙인다
+    init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?,
+         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, titled: Bool = false) {
         let cellRects = MissionLayout.rects(for: groups, origin: origin, in: bounds)
         let expandedValid = groups.contains { $0.id == expanded && $0.windows.count > 1 }
+        expandedID = expandedValid ? expanded : nil
 
         for (gi, g) in groups.enumerated() {
             let cell = cellRects[gi]
@@ -168,17 +194,14 @@ struct ExposeLayout {
 
             if expandedValid && g.id == expanded {
                 // 펼친 상태: 묶음 주변에 미니 격자
-                let labelH = Self.titleRoom
-                let (grid, region) = Self.expandedGrid(for: g.windows.map { $0.frame.size }, around: cell, bounds: bounds,
-                                                          fraction: expandedSize, labelH: labelH)
+                let (thumbs, region) = Self.expandedThumbs(for: g, around: cell, bounds: bounds, fraction: expandedSize)
                 hotAreas[g.id] = region.union(area).insetBy(dx: -24, dy: -24)
                 for (k, w) in g.windows.enumerated() {
-                    let thumb = MissionLayout.fit(w.frame.size, in: grid[k], labelH: labelH)
                     slots.append(TileSlot(
                         item: w, groupID: g.id,
-                        rect: thumb,
+                        rect: thumbs[k],
                         z: 1000 + Double(n - k), opacity: 1, depth: 0,
-                        labelStyle: .title, label: w.title.isEmpty ? w.appName : w.title))
+                        labelStyle: .title, label: Self.title(of: w)))
                 }
             } else {
                 // 접힌 상태: 카드 더미 (뒤 카드는 조금 작게, 위로 비켜서)
@@ -193,10 +216,20 @@ struct ExposeLayout {
                         item: w, groupID: g.id,
                         rect: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
                         z: Double(10 - k), opacity: (k <= Self.maxStackDepth ? 1 : 0) * dim, depth: d,
-                        labelStyle: k == 0 ? .app : .none, label: g.appName))
+                        labelStyle: k > 0 ? .none : (titled ? .title : .app), label: titled ? Self.title(of: w) : g.appName,
+                        count: k == 0 && n > 1 ? n : 0))
                 }
             }
         }
+    }
+
+    private static func title(of w: WindowItem) -> String { w.title.isEmpty ? w.appName : w.title }
+
+    /// 그룹을 펼쳤을 때 각 창의 썸네일 영역과, 칸 전체를 감싸는 영역
+    static func expandedThumbs(for g: AppGroup, around cell: CGRect, bounds: CGSize, fraction: CGFloat) -> (rects: [CGRect], region: CGRect) {
+        let (grid, region) = expandedGrid(for: g.windows.map { $0.frame.size }, around: cell, bounds: bounds,
+                                          fraction: fraction, labelH: titleRoom)
+        return (zip(g.windows, grid).map { MissionLayout.fit($0.frame.size, in: $1, labelH: titleRoom) }, region)
     }
 
     /// 펼친 그룹의 격자: 화면의 fraction(가로·세로 비율, 설정값)까지 써서 창을 크게 보여 준다.
@@ -234,62 +267,62 @@ struct ExposeLayout {
     }
 
     func hotArea(_ id: String) -> CGRect? { hotAreas[id] }
+
+    func isMulti(_ id: String) -> Bool { multi.contains(id) }
+
+    /// 키보드로 멈출 수 있는 타일. 펼친 묶음이 있으면 그 안의 창들만, 아니면 묶음마다 맨 앞 카드 하나.
+    var stops: [TileSlot] {
+        slots.filter { s in
+            if let expandedID { return s.groupID == expandedID }
+            return s.opacity > 0 && s.depth == 0
+        }
+    }
 }
 
 // MARK: - View
 
+/// 한 화면의 타일들. 배치와 선택은 모델이 정하고, 여기서는 그리고 마우스를 전달하기만 한다.
 struct ExposeView: View {
-    let items: [WindowItem]
-    /// 이 화면의 전역 좌표 원점 (창 실제 위치 → 패널 좌표 변환용)
-    let origin: CGPoint
+    let layout: ExposeLayout
+    /// 이 화면의 전역 좌표 영역 (창 실제 위치 → 패널 좌표 변환용)
+    let bounds: CGRect
     /// false면 타일을 실제 창 위치·크기에 그린다 (열고 닫을 때 움직임의 시작/끝)
     let settled: Bool
-    /// 열고 닫는 움직임 중 (호버·클릭 무시)
-    let moving: Bool
+    /// 마우스나 키보드로 가리키고 있는 창
+    let focusedID: CGWindowID?
     let selectedID: CGWindowID?
-    let onSelect: (WindowItem) -> Void
-    let onDismiss: () -> Void
+    let onHover: (CGPoint?) -> Void
+    let onTap: (CGPoint) -> Void
 
-    @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
-    @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
-    @State private var expanded: String?
-    @State private var pending: String?
-    @State private var hovered: CGWindowID?
-    @State private var hoverTask: Task<Void, Never>?
-
-    private static let spring = Animation.spring(response: 0.34, dampingFraction: 0.82)
+    private var origin: CGPoint { bounds.origin }
 
     var body: some View {
-        GeometryReader { geo in
-            let layout = ExposeLayout(groups: items.groupedByApp(), origin: origin, bounds: geo.size, expanded: expanded,
-                                      expandedSize: expandedSize)
-            ZStack(alignment: .topLeading) {
-                ForEach(layout.slots) { slot in
-                    // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
-                    let fly = !settled && slot.item.image != nil
-                    let m = fly ? Self.motion(slot, origin: origin) : .identity
-                    TileView(slot: slot, highlighted: settled && slot.id == hovered && slot.opacity > 0,
-                             chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
-                        // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
-                        .frame(width: slot.rect.width, height: slot.rect.height)
-                        .scaleEffect(m.scale)
-                        .offset(m.offset)
-                        .position(x: slot.rect.midX, y: slot.rect.midY)
-                        .opacity(settled ? slot.opacity : (slot.item.image != nil ? 1 : 0))
-                        .zIndex(zIndex(for: slot))
-                        .allowsHitTesting(false)
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(layout.slots) { slot in
+                // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
+                let fly = !settled && slot.item.image != nil
+                let m = fly ? Self.motion(slot, origin: origin) : .identity
+                TileView(slot: slot, highlighted: settled && slot.id == focusedID && slot.opacity > 0,
+                         chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
+                    // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
+                    .frame(width: slot.rect.width, height: slot.rect.height)
+                    .scaleEffect(m.scale)
+                    .offset(m.offset)
+                    .position(x: slot.rect.midX, y: slot.rect.midY)
+                    .opacity(settled ? slot.opacity : (slot.item.image != nil ? 1 : 0))
+                    .zIndex(zIndex(for: slot))
+                    .allowsHitTesting(false)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let p): hover(at: p, layout)
-                case .ended: hover(at: nil, layout)
-                }
-            }
-            .gesture(SpatialTapGesture().onEnded { tap(at: $0.location, layout) })
         }
+        .frame(width: bounds.width, height: bounds.height)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let p): onHover(p)
+            case .ended: onHover(nil)
+            }
+        }
+        .gesture(SpatialTapGesture().onEnded { onTap($0.location) })
     }
 
     struct Motion {
@@ -318,36 +351,6 @@ struct ExposeView: View {
     private func zIndex(for slot: TileSlot) -> Double {
         if slot.id == selectedID { return 100_000 }
         return settled ? slot.z : 50_000 - Double(slot.item.zIndex)
-    }
-
-    private func hover(at p: CGPoint?, _ layout: ExposeLayout) {
-        // 날아가는 도중 마우스 밑의 그룹이 펼쳐지면 배치가 바뀌며 깜빡이므로 도착한 뒤에만
-        guard settled, !moving else { return }
-        hovered = p.flatMap { layout.topSlot(at: $0)?.id }
-
-        // 펼친 영역 안에 있으면 유지
-        if let p, let exp = expanded, layout.hotArea(exp)?.contains(p) == true {
-            hoverTask?.cancel()
-            pending = exp
-            return
-        }
-
-        let target = p.flatMap { layout.multiGroup(at: $0) }
-        guard target != pending else { return }
-        pending = target
-        hoverTask?.cancel()
-        let delay = target == nil ? 90.0 : hoverDelayMs   // 접기는 짧게, 펼치기는 설정값
-        hoverTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(Int(delay)))
-            guard !Task.isCancelled else { return }
-            withAnimation(Self.spring) { expanded = target }
-        }
-    }
-
-    private func tap(at p: CGPoint, _ layout: ExposeLayout) {
-        guard settled, !moving else { return }
-        guard let slot = layout.topSlot(at: p) else { onDismiss(); return }
-        onSelect(slot.item)
     }
 }
 
@@ -391,11 +394,14 @@ struct TileView: View {
                         .frame(width: Self.iconSize, height: Self.iconSize)
                         .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                 }
-                Text(slot.label)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(slot.label)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
+                        .lineLimit(1)
+                    if slot.count > 1 { CountBadge(count: slot.count) }
+                }
             }
         case .title:
             HStack(spacing: 6) {
@@ -419,5 +425,21 @@ struct TileView: View {
             RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1))
                 .aspectRatio(slot.item.frame.width / max(slot.item.frame.height, 1), contentMode: .fit)
         }
+    }
+}
+
+/// 접힌 묶음에 창이 몇 개 있는지 (카드는 최대 3장만 보이므로).
+/// 모서리에 숫자만 두면 알림 개수처럼 보여, 앱 이름 옆에 글자로 쓴다.
+struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("창 \(count)개")
+            .font(.system(size: 14, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.black.opacity(0.45)))
     }
 }

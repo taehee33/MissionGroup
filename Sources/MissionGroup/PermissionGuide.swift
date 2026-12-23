@@ -7,10 +7,18 @@ import Combine
 final class PermissionGuide {
     static let shared = PermissionGuide()
     private var window: NSWindow?
+    /// 이번 실행에서 한 번이라도 보여 줬는지
+    private var shownThisRun = false
 
     static var allGranted: Bool { WindowCatalog.hasScreenCapturePermission && WindowActivator.isTrusted }
 
+    /// 창을 고를 때처럼 하던 일 도중에 띄우는 안내. 매번 뜨면 고른 창을 가리므로 앱 실행당 한 번만.
+    func showOnce() {
+        if !shownThisRun { show() }
+    }
+
     func show() {
+        shownThisRun = true
         if window == nil {
             let w = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 460, height: 400),

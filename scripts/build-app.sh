@@ -35,9 +35,13 @@ if [[ ! -d Resources/AppIcon.icon ]]; then
   echo "❌ Resources/AppIcon.icon 이 없습니다 (Icon Composer로 편집)." >&2
   exit 1
 fi
-xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon \
+# 경로는 절대 경로로: actool은 떠 있던 백그라운드 프로세스(ibtoold)에 일을 넘기는데, 그 프로세스가 다른 폴더에서
+# 시작됐으면 상대 경로를 거기서 찾다가 실패한다.
+ACTOOL_LOG="$(mktemp)"
+xcrun actool "$PWD/Resources/AppIcon.icon" --compile "$PWD/$APP/Contents/Resources" --app-icon AppIcon \
   --platform macosx --target-device mac --minimum-deployment-target 14.0 \
-  --output-partial-info-plist "$(mktemp)" --output-format human-readable-text >/dev/null
+  --output-partial-info-plist "$(mktemp)" --output-format human-readable-text >"$ACTOOL_LOG" 2>&1 \
+  || { cat "$ACTOOL_LOG" >&2; echo "❌ 아이콘 컴파일 실패" >&2; exit 1; }
 [[ -f "$APP/Contents/Resources/Assets.car" && -f "$APP/Contents/Resources/AppIcon.icns" ]] || { echo "❌ 아이콘 컴파일 실패" >&2; exit 1; }
 
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -385,7 +385,7 @@ final class DockPreviewController {
         let item = model.items[i]
         hide("창 선택")
         WindowActivator.focusInBackground(item, fromInactiveApp: true)
-        if !WindowActivator.isTrusted { PermissionGuide.shared.show() }
+        if !WindowActivator.isTrusted { PermissionGuide.shared.showOnce() }
         for wait in [0.4, 1.2] {
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
                 let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == item.pid

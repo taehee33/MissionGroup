@@ -31,15 +31,19 @@ final class OverlayModel: ObservableObject {
     var isMoving: Bool { Date() < motionUntil }
     /// 움직이는 동안 true. 이때는 마우스 호버로 그룹이 펼쳐지는 등 배치가 바뀌지 않게 막는다.
     @Published private(set) var moving = false
+    /// 움직임마다 증가. 여는 움직임의 끝 신호가 그사이 시작된 닫는 움직임을 끝난 것으로 만들지 않게 한다.
+    private var motionID = 0
 
     private func beginMotion() {
         motionUntil = Date().addingTimeInterval(Self.moveDuration)
         moving = true
-        let gen = generation
+        motionID += 1
+        let id = motionID
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.moveDuration) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, gen == self.generation, !self.isMoving else { return }
+                guard let self, id == self.motionID else { return }
                 self.moving = false
+                self.drainInputs()
             }
         }
     }
@@ -75,7 +79,6 @@ final class OverlayModel: ObservableObject {
     /// 닫을 때 실제 창 자리로 되돌아가기. 실제 창 자리에 도착하면 `arrived`.
     /// (패널 페이드 아웃은 컨트롤러가 도착 후에 한다 → 어긋난 썸네일과 진짜 창이 겹쳐 보이지 않음)
     func unsettle(arrived: @escaping () -> Void) {
-        closing = true
         beginMotion()
         withAnimation(Self.moveAnimation, completionCriteria: .logicallyComplete) {
             settled = false
@@ -83,7 +86,264 @@ final class OverlayModel: ObservableObject {
             arrived()
         }
     }
+    /// 닫기 시작. 이후의 입력은 모두 무시하고, 움직임이 끊기지 않게 새 캡처도 시작하지 않는다.
+    func beginClosing() {
+        closing = true
+        queue = []
+        hoverTask?.cancel()
+        sharpenTask?.cancel()
+    }
     var onClose: () -> Void = {}
+
+    // MARK: 선택·펼침·검색
+
+    /// 화면마다 같은 앱의 묶음이 있을 수 있어 화면과 함께 기억한다
+    struct GroupRef: Equatable {
+        let display: CGDirectDisplayID
+        let id: String
+    }
+    /// 열 때의 전체 화면 구성
+    private(set) var displays: [DisplayArea] = []
+    /// 마우스나 키보드로 가리키고 있는 창 (모든 화면을 통틀어 하나)
+    @Published private(set) var focusedID: CGWindowID?
+    @Published private(set) var expanded: GroupRef?
+    @Published private(set) var query = ""
+    /// 검색에 맞는 창 (알맞은 순서). nil = 검색 중 아님
+    @Published private(set) var matches: [CGWindowID]?
+    private var focusFromKeyboard = false
+    private var expandedFromKeyboard = false
+    private var expandedSize = CGFloat(SettingsKey.defaultExpandedSize)
+    private static let spring = Animation.spring(response: 0.34, dampingFraction: 0.82)
+
+    /// 여는 중에 들어와 도착을 기다리는 입력 (온 순서대로)
+    private var queue: [OverlayInput] = []
+    private var opening: Bool { !settled || moving }
+
+    /// 마지막으로 키를 눌렀을 때의 마우스 위치. 여기서 실제로 움직일 때까지 호버를 무시한다.
+    /// (키로 배치가 바뀌면 가만히 있는 마우스 밑에 다른 창이 와서 선택을 빼앗는다)
+    private var keyAnchor: CGPoint?
+    var mouseLocation: () -> CGPoint = { NSEvent.mouseLocation }
+    private var hoverDisplay: CGDirectDisplayID?
+    private var hoverPending: GroupRef?
+    private var hoverTask: Task<Void, Never>?
+
+    private var items: [WindowItem] {
+        if case .ready(let items) = state { return items }
+        return []
+    }
+
+    private func resetInteraction() {
+        displays = DisplayArea.current
+        expandedSize = UserDefaults.standard.double(forKey: SettingsKey.expandedSize)
+        queue = []
+        focusedID = nil
+        expanded = nil
+        query = ""
+        matches = nil
+        focusFromKeyboard = false
+        expandedFromKeyboard = false
+        keyAnchor = nil
+        hoverDisplay = nil
+        hoverPending = nil
+        hoverTask?.cancel()
+    }
+
+    func layout(on display: DisplayArea) -> ExposeLayout {
+        ExposeLayout(items: items.onDisplay(display.id, among: displays), matches: matches.map(Set.init),
+                     origin: display.bounds.origin, bounds: display.bounds.size,
+                     expanded: expanded?.display == display.id ? expanded?.id : nil, expandedSize: expandedSize)
+    }
+
+    func receive(_ input: OverlayInput) {
+        guard !closing else { return }
+        guard opening else { handle(input); return }
+        switch input {
+        case .escape where queue.isEmpty:
+            onClose()   // 열리는 도중에도 바로 닫을 수 있게
+        case .query:
+            // 이어서 친 글자는 마지막 것만 남긴다
+            if case .query = queue.last { queue.removeLast() }
+            queue.append(input)
+        default:
+            queue.append(input)
+        }
+    }
+
+    private func drainInputs() {
+        while !opening, !closing, !queue.isEmpty {
+            handle(queue.removeFirst(), late: true)
+        }
+    }
+
+    /// late: 여는 중에 들어왔던 입력
+    private func handle(_ input: OverlayInput, late: Bool = false) {
+        if case .tap(let p, let id) = input {
+            guard let display = displays.first(where: { $0.id == id }) else { return }
+            if let slot = layout(on: display).topSlot(at: p) {
+                activate(slot.item)
+            } else if !late {
+                // 여는 중의 빈 곳 클릭은 아직 날아오던 창을 누르려던 것일 수 있어 닫지 않는다
+                onClose()
+            }
+            return
+        }
+
+        // 키보드를 쓰기 시작하면 마우스가 하려던 펼치기·접기는 취소
+        keyAnchor = mouseLocation()
+        hoverPending = nil
+        hoverTask?.cancel()
+
+        switch input {
+        case .tap: break
+        case .query(let text): search(text)
+        case .move(let dir):
+            navigate { cur, stops in
+                guard let cur else { return self.frontStop(in: stops) }
+                return OverlayNavigation.move(from: cur, dir, stops: stops, displays: self.displays)
+            }
+        case .step(let delta):
+            navigate { OverlayNavigation.step(from: $0, by: delta, stops: $1, displays: self.displays) }
+        case .activate:
+            if let item = items.first(where: { $0.id == focusedID }) { activate(item) }
+        case .toggleGroup: toggleGroup()
+        case .escape:
+            if expanded != nil, expandedFromKeyboard { collapse() } else { onClose() }
+        }
+    }
+
+    private func stops() -> [OverlayNavigation.Stop] {
+        let layouts = displays.map { ($0, layout(on: $0)) }
+        // 펼친 그룹이 있으면 그 안에서만 움직인다
+        let targets = layouts.filter { $0.1.expandedID != nil }
+        return (targets.isEmpty ? layouts : targets).flatMap { d, l in
+            l.stops.map { .init(id: $0.id, display: d.id, rect: $0.rect.offsetBy(dx: d.bounds.minX, dy: d.bounds.minY)) }
+        }
+    }
+
+    /// 창이 있는 자리. 묶음 뒤에 쌓인 창이면 그 묶음의 맨 앞 카드.
+    private func stop(for id: CGWindowID, in stops: [OverlayNavigation.Stop]) -> OverlayNavigation.Stop? {
+        if let s = stops.first(where: { $0.id == id }) { return s }
+        for d in displays {
+            let l = layout(on: d)
+            guard let group = l.slots.first(where: { $0.id == id })?.groupID,
+                  let front = l.stops.first(where: { $0.groupID == group }) else { continue }
+            return stops.first { $0.id == front.id }
+        }
+        return nil
+    }
+
+    /// 아직 고른 것이 없을 때 시작할 자리: 지금 맨 앞에 있는 창
+    private func frontStop(in stops: [OverlayNavigation.Stop]) -> OverlayNavigation.Stop? {
+        for w in items.sorted(by: { $0.zIndex < $1.zIndex }) {
+            if let s = stop(for: w.id, in: stops) { return s }
+        }
+        return nil
+    }
+
+    private func navigate(_ next: (OverlayNavigation.Stop?, [OverlayNavigation.Stop]) -> OverlayNavigation.Stop?) {
+        let all = stops()
+        let current = focusedID.flatMap { stop(for: $0, in: all) }
+        guard let target = next(current, all) ?? current else { return }
+        focus(target.id)
+        // 마우스로 펼친 그룹도 키보드로 다루기 시작했으면 esc로 접을 수 있게
+        if expanded != nil { expandedFromKeyboard = true }
+    }
+
+    private func focus(_ id: CGWindowID?) {
+        focusFromKeyboard = id != nil
+        if focusedID != id { focusedID = id }
+    }
+
+    private func toggleGroup() {
+        if expanded != nil { collapse(); return }
+        let all = stops()
+        guard let s = focusedID.flatMap({ stop(for: $0, in: all) }) ?? frontStop(in: all),
+              let display = displays.first(where: { $0.id == s.display }) else { return }
+        focus(s.id)
+        let l = layout(on: display)
+        guard let group = l.slots.first(where: { $0.id == s.id })?.groupID, l.isMulti(group) else { return }
+        expandedFromKeyboard = true
+        withAnimation(Self.spring) { expanded = GroupRef(display: display.id, id: group) }
+        sharpen(after: 0.4)
+    }
+
+    private func collapse() {
+        expandedFromKeyboard = false
+        withAnimation(Self.spring) { expanded = nil }
+        focus(focusedID.flatMap { stop(for: $0, in: stops()) }?.id)
+    }
+
+    private func search(_ text: String) {
+        guard text != query else { return }
+        let found = WindowSearch.matches(text, in: items)
+        let wasSearching = matches != nil
+        expandedFromKeyboard = false
+        withAnimation(Self.spring) {
+            query = text
+            matches = found
+            if found != nil { expanded = nil }
+        }
+        if let found {
+            focus(found.first)
+            sharpen(after: 0.4)
+        } else if wasSearching {
+            // 검색을 지우면 고른 창이 든 묶음을 계속 가리킨다
+            focus(focusedID.flatMap { stop(for: $0, in: stops()) }?.id)
+        }
+    }
+
+    /// 창 목록에서 일부가 빠졌을 때 검색 결과와 선택을 다시 맞춘다
+    private func refreshAfterRemoval() {
+        if matches != nil { matches = WindowSearch.matches(query, in: items) }
+        guard let id = focusedID, !items.contains(where: { $0.id == id }) else { return }
+        focus(matches?.first)
+    }
+
+    /// 마우스가 이 화면의 p로 움직임 (nil = 화면을 벗어남)
+    func hover(at p: CGPoint?, on display: DisplayArea) {
+        // 날아가는 도중 마우스 밑의 그룹이 펼쳐지면 배치가 바뀌며 깜빡이므로 도착한 뒤에만
+        guard !opening, !closing else { return }
+        if let a = keyAnchor {
+            let m = mouseLocation()
+            guard hypot(m.x - a.x, m.y - a.y) > 2 else { return }
+            keyAnchor = nil
+        }
+        // 다른 모니터로 이미 넘어간 뒤에 온 '벗어남'은 무시
+        if p == nil, hoverDisplay != display.id { return }
+        hoverDisplay = p == nil ? nil : display.id
+
+        let layout = layout(on: display)
+        if let id = p.flatMap({ layout.topSlot(at: $0)?.id }) {
+            focusFromKeyboard = false
+            if focusedID != id { focusedID = id }
+        } else if !focusFromKeyboard, focusedID != nil {
+            focusedID = nil
+        }
+
+        // 펼친 영역 안에 있으면 유지
+        if let p, let exp = expanded, exp.display == display.id, layout.hotArea(exp.id)?.contains(p) == true {
+            hoverTask?.cancel()
+            hoverPending = exp
+            return
+        }
+
+        let target = p.flatMap { layout.multiGroup(at: $0) }.map { GroupRef(display: display.id, id: $0) }
+        guard target != hoverPending else { return }
+        hoverPending = target
+        hoverTask?.cancel()
+        // 접기는 짧게, 펼치기는 설정값
+        let delay = target == nil ? 90.0 : UserDefaults.standard.double(forKey: SettingsKey.hoverDelayMs)
+        hoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay)))
+            guard let self, !Task.isCancelled, !self.closing else { return }
+            self.expandedFromKeyboard = false
+            withAnimation(Self.spring) { self.expanded = target }
+            if target != nil { self.sharpen(after: 0.4) }
+        }
+    }
+
+    // MARK: 목록·썸네일
+
     private var loadTask: Task<Void, Never>?
     /// 닫을 때 남겨 두는 작은 썸네일. 다음에 열 때 새 캡처가 올 때까지 먼저 보여준다.
     private var thumbCache: [CGWindowID: CGImage] = [:]
@@ -103,6 +363,11 @@ final class OverlayModel: ObservableObject {
         selectedID = nil
         settled = !Self.movesWindows
         closing = false
+        motionID += 1   // 닫다가 다시 열었으면 닫는 움직임의 끝 신호는 무시
+        moving = false
+        captureSources = [:]
+        sharpSides = [:]
+        resetInteraction()
         flyDeadline = Date().addingTimeInterval(Self.flyWait)
 
         // 1) 창 목록은 동기로 바로 → 패널이 뜨는 첫 프레임부터 타일 배치
@@ -115,7 +380,7 @@ final class OverlayModel: ObservableObject {
         let ids = Set(items.map(\.id))
         thumbCache = thumbCache.filter { ids.contains($0.key) }
         state = .ready(items)
-        let sides = Self.thumbnailSides(for: items)
+        let sides = ThumbnailSize.first(for: items, displays: displays, quality: ThumbnailQuality.current.scale)
 
         // 2) 썸네일은 앞쪽 창부터 병렬 캡처, 도착하는 대로 프레임 단위로 묶어서 반영
         loadTask = Task { [weak self] in
@@ -127,35 +392,79 @@ final class OverlayModel: ObservableObject {
             guard gen == self.generation else { return }
             if case .ready(let cur) = self.state {
                 let kept = cur.filter { sc[$0.id] != nil || $0.pid == myPID }
-                if kept.count != cur.count { self.state = .ready(kept) }
+                if kept.count != cur.count {
+                    self.state = .ready(kept)
+                    self.refreshAfterRemoval()
+                }
             }
-            let targets = items.filter { $0.pid != myPID }.compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? 900) } }
+            let targets = items.filter { $0.pid != myPID }.compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? ThumbnailSize.firstLimit) } }
             // 이전 썸네일이 있는 창은 움직임이 끝난 뒤 캡처 (캡처가 GPU·WindowServer를 같이 써서 애니메이션이 끊김)
             let uncached = targets.filter { t in !items.contains { $0.id == t.id && $0.image != nil } }
             let cached = targets.filter { t in !uncached.contains { $0.id == t.id } }
 
-            @MainActor func run(_ list: [(id: CGWindowID, window: SCWindow, side: CGFloat)]) async -> Bool {
-                await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
-                    var next = 0
-                    func addNext() {
-                        guard next < list.count else { return }
-                        let t = list[next]; next += 1
-                        group.addTask { (t.id, try? await WindowCatalog.capture(t.window, maxSide: t.side)) }
-                    }
-                    for _ in 0..<Self.maxConcurrentCaptures { addNext() }
-                    for await (id, img) in group {
-                        guard gen == self.generation, !Task.isCancelled else { group.cancelAll(); return false }
-                        addNext()
-                        if let img { self.enqueue(id, img, gen: gen) }
-                    }
-                    return true
-                }
-            }
-            guard await run(uncached) else { return }
+            guard await self.capture(uncached, gen: gen) else { return }
             while self.isMoving { try? await Task.sleep(for: .milliseconds(30)) }
             guard gen == self.generation else { return }
-            _ = await run(cached)
+            guard await self.capture(cached, gen: gen) else { return }
+            // 3) 모두 채운 뒤, 실제로 보이는 크기보다 작게 찍은 창만 선명하게 다시
+            self.captureSources = sc
+            self.sharpen()
         }
+    }
+
+    /// 병렬로 찍어 오는 대로 반영한다. 도중에 닫히거나 취소되면 false.
+    private func capture(_ list: [(id: CGWindowID, window: SCWindow, side: CGFloat)],
+                         concurrency: Int = maxConcurrentCaptures, gen: Int) async -> Bool {
+        await withTaskGroup(of: (CGWindowID, CGFloat, CGImage?).self) { group in
+            var next = 0
+            func addNext() {
+                guard next < list.count else { return }
+                let t = list[next]; next += 1
+                group.addTask { (t.id, t.side, try? await WindowCatalog.capture(t.window, maxSide: t.side)) }
+            }
+            for _ in 0..<concurrency { addNext() }
+            for await (id, side, img) in group {
+                guard gen == self.generation, !Task.isCancelled else { group.cancelAll(); return false }
+                addNext()
+                sharpSides[id] = side
+                if let img { self.enqueue(id, img, gen: gen) }
+            }
+            return true
+        }
+    }
+
+    /// 첫 캡처가 끝난 뒤 다시 찍을 때 쓸 창 (비어 있으면 아직 첫 캡처 중)
+    private var captureSources: [CGWindowID: SCWindow] = [:]
+    /// 창마다 마지막으로 요청한 크기. 창이 그보다 작게 찍혀도 같은 크기로 되풀이해 찍지 않게 한다.
+    private var sharpSides: [CGWindowID: CGFloat] = [:]
+    private var sharpenTask: Task<Void, Never>?
+
+    /// 지금 배치에서 흐리게 보일 창만 실제 크기로 다시 찍는다.
+    /// 큰 그림은 메모리를 많이 쓰므로 한 번에 둘씩만. after: 배치가 바뀌는 애니메이션이 끝날 때까지 기다릴 시간
+    private func sharpen(after delay: TimeInterval = 0) {
+        guard !captureSources.isEmpty, !closing else { return }
+        sharpenTask?.cancel()
+        let gen = generation
+        sharpenTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled, gen == self.generation, !self.closing else { return }
+            let list = self.sharpenPlan().compactMap { t in self.captureSources[t.id].map { (id: t.id, window: $0, side: t.side) } }
+            _ = await self.capture(list, concurrency: 2, gen: gen)
+        }
+    }
+
+    private func sharpenPlan() -> [(id: CGWindowID, side: CGFloat)] {
+        let slots = displays.flatMap { layout(on: $0).slots }.filter { $0.opacity > 0 }
+        let need = ThumbnailSize.sharp(for: items, displays: displays, quality: ThumbnailQuality.current.scale,
+                                       expandedSize: expandedSize,
+                                       shown: Dictionary(slots.map { ($0.id, $0.rect) }, uniquingKeysWith: { a, _ in a }))
+        var held: [CGWindowID: CGSize] = [:]
+        for w in items {
+            if let img = pendingImages[w.id] ?? w.image { held[w.id] = CGSize(width: img.width, height: img.height) }
+        }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        return ThumbnailSize.plan(for: items.filter { $0.pid != myPID && (need[$0.id] ?? 0) > (sharpSides[$0.id] ?? 0) },
+                                  need: need, held: held, visible: Set(slots.map(\.id)))
     }
 
     nonisolated private static let maxConcurrentCaptures = 8
@@ -195,23 +504,6 @@ final class OverlayModel: ObservableObject {
         }
     }
 
-    /// 화면에 그려질 타일 크기(픽셀)에 맞춰 캡처 해상도를 정한다. 필요 이상으로 크게 찍지 않도록.
-    private static func thumbnailSides(for items: [WindowItem]) -> [CGWindowID: CGFloat] {
-        var out: [CGWindowID: CGFloat] = [:]
-        let quality = ThumbnailQuality.current.scale
-        let displays = DisplayArea.current
-        for screen in NSScreen.screens {
-            let b = screen.cgBounds
-            let groups = items.onDisplay(screen.displayID, among: displays).groupedByApp()
-            let cells = MissionLayout.rects(for: groups, origin: b.origin, in: screen.frame.size)
-            for (g, cell) in zip(groups, cells) {
-                let side = max(160, ceil(min(900, max(cell.width, cell.height) * screen.backingScaleFactor) * quality))
-                for w in g.windows { out[w.id] = side }
-            }
-        }
-        return out
-    }
-
     /// 닫힌 뒤 썸네일을 메모리에서 비운다 (다음에 열 때 어차피 새로 캡처)
     func clear() {
         if UserDefaults.standard.bool(forKey: SettingsKey.thumbnailCache), case .ready(let items) = state {
@@ -233,6 +525,8 @@ final class OverlayModel: ObservableObject {
         }
         loadTask?.cancel()
         loadTask = nil
+        sharpenTask?.cancel()
+        captureSources = [:]
         generation += 1   // 진행 중이던 캡처 결과가 늦게 도착해도 무시
         pendingImages = [:]
         state = .loading
@@ -258,17 +552,41 @@ final class OverlayModel: ObservableObject {
         // 손쉬운 사용(AX) 호출은 상대 앱 응답을 기다리느라 수십 ms 걸릴 수 있다.
         // 메인 스레드에서 하면 닫기 애니메이션 시작이 그만큼 밀리고 중간에 끊긴다 → 백그라운드에서.
         WindowActivator.focusInBackground(item)
-        if !WindowActivator.isTrusted { PermissionGuide.shared.show() }
+        if !WindowActivator.isTrusted { PermissionGuide.shared.showOnce() }
     }
 }
 
 // MARK: - Panel
 
 final class OverlayPanel: NSPanel {
-    var onCancel: () -> Void = {}
+    let host: NSHostingView<OverlayView>
+    /// 키 입력이 들어오기 직전. 어느 모니터의 패널이든 글 상자가 받도록 옮겨 온다.
+    var onNeedsInput: (OverlayPanel) -> Void = { _ in }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-    override func cancelOperation(_ sender: Any?) { onCancel() }
+
+    init(frame: NSRect, root: OverlayView) {
+        host = NSHostingView(rootView: root)
+        super.init(contentRect: frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+        // 글 상자를 함께 얹기 위해 한 겹 감싼다
+        let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        host.sizingOptions = []
+        host.frame = content.bounds
+        host.autoresizingMask = [.width, .height]
+        content.addSubview(host)
+        contentView = content
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        onNeedsInput(self)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        // 타일을 클릭하면 SwiftUI 뷰가 포커스를 가져갈 수 있다
+        if event.type == .keyDown { onNeedsInput(self) }
+        super.sendEvent(event)
+    }
 }
 
 /// 모니터마다 패널 하나씩. 각 패널은 그 모니터에 있는 창만 보여준다.
@@ -279,6 +597,12 @@ final class OverlayController {
 
     private var panels: [CGDirectDisplayID: OverlayPanel] = [:]
     private let model = OverlayModel()
+    /// 키보드 입력을 받는 글 상자. 하나만 만들어 키 패널로 옮겨 다닌다.
+    private lazy var input: OverlayKeyInput = {
+        let v = OverlayKeyInput.make()
+        v.onInput = { [weak self] in self?.model.receive($0) }
+        return v
+    }()
     private var resignObserver: NSObjectProtocol?
     private var shown = false
 
@@ -310,6 +634,7 @@ final class OverlayController {
     /// 시작 시 패널을 미리 만들어 첫 표시를 빠르게
     func prepare() {
         for screen in NSScreen.screens { _ = panel(for: screen, isPrimary: false) }
+        _ = input
     }
 
     func show() {
@@ -323,6 +648,8 @@ final class OverlayController {
         session += 1
         DockPreviewController.shared.hide()
         model.reload()
+        input.reset()
+        input.accepting = true
         // 바탕화면을 아직 못 찍었으면 다시 시도 (다음에 열 때부터 보임)
         if NSScreen.screens.contains(where: { Wallpaper.images[$0.displayID] == nil }) { Wallpaper.refresh() }
 
@@ -368,6 +695,9 @@ final class OverlayController {
     func close() {
         guard shown else { return }
         shown = false
+        input.accepting = false
+        input.reset()
+        model.beginClosing()
         session += 1
         let current = session
         let closing = panels.values.filter { $0.isVisible }
@@ -446,13 +776,13 @@ final class OverlayController {
 
     private func panel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
         let root = OverlayView(model: model, displayID: screen.displayID, displayBounds: screen.cgBounds,
-                               displays: DisplayArea.current, isPrimary: isPrimary)
+                               isPrimary: isPrimary)
         if let p = panels[screen.displayID] {
             if p.frame != screen.frame { p.setFrame(screen.frame, display: false) }
-            (p.contentView as? NSHostingView<OverlayView>)?.rootView = root
+            p.host.rootView = root
             return p
         }
-        let p = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+        let p = OverlayPanel(frame: screen.frame, root: root)
         p.setFrame(screen.frame, display: false)
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.overlayWindow)))
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -464,10 +794,19 @@ final class OverlayController {
         // 돌아가는 애니메이션 없이 팍 사라졌다. 끝까지 애니메이션한 뒤 직접 치운다.
         p.hidesOnDeactivate = false
         p.alphaValue = 0
-        p.onCancel = { [weak self] in self?.close() }
-        p.contentView = NSHostingView(rootView: root)
+        p.onNeedsInput = { [weak self] in self?.attachInput(to: $0) }
         panels[screen.displayID] = p
         return p
+    }
+
+    private func attachInput(to panel: OverlayPanel) {
+        guard let content = panel.contentView else { return }
+        if input.superview !== content {
+            content.addSubview(input)
+            // 입력기의 후보 창이 검색어 표시 바로 아래에 뜨도록
+            input.setFrameOrigin(NSPoint(x: content.bounds.midX - 100, y: content.bounds.maxY - SearchField.bottom - 24))
+        }
+        if panel.firstResponder !== input { panel.makeFirstResponder(input) }
     }
 }
 
@@ -486,9 +825,10 @@ extension NSScreen {
 struct DisplayArea {
     let id: CGDirectDisplayID
     let bounds: CGRect
+    var scale: CGFloat = 2   // 포인트당 픽셀 수
 
     @MainActor static var current: [DisplayArea] {
-        NSScreen.screens.map { DisplayArea(id: $0.displayID, bounds: $0.cgBounds) }
+        NSScreen.screens.map { DisplayArea(id: $0.displayID, bounds: $0.cgBounds, scale: $0.backingScaleFactor) }
     }
 
     /// 창과 가장 많이 겹치는 화면. 중심점으로 정하면 중심이 모든 화면 밖인 창이 일부가 보여도 빠진다.
@@ -517,8 +857,6 @@ struct OverlayView: View {
     @ObservedObject var model: OverlayModel
     let displayID: CGDirectDisplayID
     let displayBounds: CGRect
-    /// 열 때의 전체 화면 구성 (창마다 어느 화면에 보일지 정하는 데 씀)
-    let displays: [DisplayArea]
     let isPrimary: Bool
     @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
     @AppStorage(SettingsKey.blurBackground) private var blur = true
@@ -551,7 +889,7 @@ struct OverlayView: View {
             // 배경은 타일과 같은 짧은 넘겨받기 타이밍으로만 나타나고 사라진다.
             // 이동 내내 서서히 바꾸면 밑에 있는 진짜 창이 비쳐서 창이 두 벌로 보이며 빤짝임.
             .contentShape(Rectangle())
-            .onTapGesture { model.onClose() }
+            .onTapGesture { model.receive(.tap(CGPoint(x: -1, y: -1), displayID)) }   // 빈 곳
 
             switch model.state {
             case .loading:
@@ -563,14 +901,14 @@ struct OverlayView: View {
                     Text("창 목록을 가져오지 못했습니다\n\(msg)").multilineTextAlignment(.center).foregroundStyle(.white)
                 }
             case .ready(let all):
-                let items = all.onDisplay(displayID, among: displays)
-                if items.isEmpty {
+                let display = model.displays.first { $0.id == displayID }
+                if all.onDisplay(displayID, among: model.displays).isEmpty {
                     if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
-                } else {
-                    ExposeView(items: items, origin: displayBounds.origin,
-                               settled: model.settled, moving: model.moving,
-                               selectedID: model.selectedID,
-                               onSelect: model.activate, onDismiss: model.onClose)
+                } else if let display {
+                    ExposeView(layout: model.layout(on: display), bounds: display.bounds,
+                               settled: model.settled, focusedID: model.focusedID, selectedID: model.selectedID,
+                               onHover: { model.hover(at: $0, on: display) },
+                               onTap: { model.receive(.tap($0, displayID)) })
                         .id(model.generation)   // 새로 열 때 펼침/호버 상태 초기화
                         .onAppear {
                             // 이 시점엔 타일이 실제 창 자리로 렌더 트리에 들어가 있음 → 다음 런루프에서 출발하면 거기서부터 움직인다
@@ -578,8 +916,55 @@ struct OverlayView: View {
                         }
                 }
             }
+
+            if isPrimary, model.matches != nil {
+                SearchField(query: model.query, empty: model.matches?.isEmpty == true)
+                    .opacity(model.settled ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
         }
         .ignoresSafeArea()
+    }
+}
+
+/// 검색 중일 때 화면 위쪽에 보이는 검색어와, 결과가 없을 때의 안내 (글자는 OverlayKeyInput이 받는다)
+struct SearchField: View {
+    let query: String
+    let empty: Bool
+
+    private static let top: CGFloat = 44   // 노치·메뉴 막대 아래
+    private static let height: CGFloat = 36
+    /// 화면 위에서 표시 아래쪽까지의 거리. 타일은 이보다 아래에서 시작한다.
+    static let bottom = top + height
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.7))
+                Text(query).lineLimit(1).truncationMode(.head)
+            }
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minWidth: 160, maxWidth: 480)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: Self.height)
+            .background(Capsule().fill(.black.opacity(0.65)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
+            .padding(.top, Self.top)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if empty {
+                VStack(spacing: 6) {
+                    Text("검색 결과가 없습니다").font(.title2)
+                    Text("esc를 누르면 검색어를 지웁니다").font(.callout).foregroundStyle(.white.opacity(0.7))
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+            }
+        }
     }
 }
 
