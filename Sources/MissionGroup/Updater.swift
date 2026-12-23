@@ -22,7 +22,32 @@ enum Updater {
         let prerelease: Bool
     }
 
-    /// 시작할 때: 자동 확인이 켜져 있고 마지막 확인 후 하루가 지났으면 조용히 확인 (새 버전일 때만 알림)
+    /// 계속 켜 두는 앱이라 시작할 때 한 번으로는 부족하다 → 한 시간마다, 그리고 잠자기에서 깨어날 때
+    /// "하루가 지났는지"를 본다 (실제 요청은 하루 한 번, 실패하면 다음 차례에 다시).
+    /// 메뉴 막대 앱의 Timer는 App Nap으로 한없이 밀릴 수 있어 시스템이 깨워 주는 스케줄러를 쓴다.
+    static func startAutoCheck() {
+        guard scheduler == nil else { return }
+        checkInBackgroundIfDue()
+        let s = NSBackgroundActivityScheduler(identifier: "io.github.taehee33.MissionGroup.updateCheck")
+        s.repeats = true
+        s.interval = 3600
+        s.tolerance = 900
+        s.qualityOfService = .utility
+        s.schedule { done in
+            DispatchQueue.main.async { MainActor.assumeIsolated { checkInBackgroundIfDue() } }
+            done(.finished)
+        }
+        scheduler = s
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            // 깨어난 직후엔 네트워크가 아직 안 붙어 있을 수 있어 조금 기다린다
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { checkInBackgroundIfDue() } }
+        }
+    }
+    private static var scheduler: NSBackgroundActivityScheduler?
+
+    /// 자동 확인이 켜져 있고 마지막 확인 후 하루가 지났으면 조용히 확인 (새 버전일 때만 알림)
     static func checkInBackgroundIfDue() {
         let d = UserDefaults.standard
         guard d.bool(forKey: SettingsKey.autoCheckUpdates) else { return }
@@ -33,7 +58,16 @@ enum Updater {
     /// 메뉴의 "업데이트 확인…": 결과를 항상 알려 준다
     static func checkNow() { Task { await check(userInitiated: true) } }
 
+    /// 확인 중이거나 결과 알림이 떠 있는 동안 true → 주기·잠자기 해제·메뉴 확인이 겹쳐도 알림은 하나만
+    private static var checking = false
+    /// 자동 확인 도중 사용자가 메뉴로도 확인을 누름 → 진행 중인 확인의 결과를 항상 알려 준다
+    private static var userWaiting = false
+
     private static func check(userInitiated: Bool) async {
+        if userInitiated { userWaiting = true }
+        guard !checking else { return }
+        checking = true
+        defer { checking = false; userWaiting = false }
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("MissionGroup/\(currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -45,15 +79,21 @@ enum Updater {
             UserDefaults.standard.set(Date(), forKey: SettingsKey.lastUpdateCheck)
             let latest = r.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             guard !r.draft, !r.prerelease, isNewer(latest, than: currentVersion) else {
-                if userInitiated {
+                if userWaiting {
                     alert("최신 버전입니다", "MissionGroup \(currentVersion)이 가장 최신 버전입니다.")
                 }
                 return
             }
-            if !userInitiated, UserDefaults.standard.string(forKey: SettingsKey.skippedVersion) == latest { return }
+            // 창 보기나 다른 알림이 떠 있을 때 모달을 띄우면 서로 가리거나 멈추므로 끝날 때까지 기다린다
+            while OverlayController.shared.isOnScreen || NSApp.modalWindow != nil {
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            if !userWaiting, UserDefaults.standard.string(forKey: SettingsKey.skippedVersion) == latest { return }
             showUpdate(latest: latest, page: URL(string: r.html_url) ?? releasesURL, notes: r.body)
+            // 알림을 오래 띄워 뒀다 닫아도 곧바로 다시 뜨지 않게, 닫은 때부터 하루를 센다
+            UserDefaults.standard.set(Date(), forKey: SettingsKey.lastUpdateCheck)
         } catch {
-            if userInitiated {
+            if userWaiting {
                 alert("업데이트를 확인하지 못했습니다", "인터넷 연결을 확인한 뒤 다시 시도해 주세요.\n(\(error.localizedDescription))")
             }
         }
@@ -80,6 +120,8 @@ enum Updater {
         a.addButton(withTitle: "다운로드 페이지 열기")
         a.addButton(withTitle: "나중에")
         a.addButton(withTitle: "이 버전 건너뛰기")
+        // 자리를 비운 사이 뜬 알림이 시스템 종료·재시동을 막지 않게
+        a.window.preventsApplicationTerminationWhenModal = false
         switch a.runModal() {
         case .alertFirstButtonReturn: NSWorkspace.shared.open(page)
         case .alertThirdButtonReturn: UserDefaults.standard.set(latest, forKey: SettingsKey.skippedVersion)
@@ -192,6 +234,7 @@ enum Updater {
         a.icon = AppIcon.image
         a.messageText = title
         a.informativeText = text
+        a.window.preventsApplicationTerminationWhenModal = false
         a.runModal()
     }
 }

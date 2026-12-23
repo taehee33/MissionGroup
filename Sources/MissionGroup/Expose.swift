@@ -46,6 +46,11 @@ struct TileSlot: Identifiable {
     let labelStyle: Label
     let label: String
     var id: CGWindowID { item.id }
+    /// 클릭·호버를 받는 영역. 펼친 창은 아래 제목까지 포함해, 제목을 눌렀을 때 뒤의 흐려진 창이 대신 골라지지 않게 한다.
+    var hitRect: CGRect {
+        guard labelStyle == .title else { return rect }
+        return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + ExposeLayout.titleRoom)
+    }
 }
 
 /// 미션 컨트롤식 배치: 모든 창을 같은 배율로 줄여 실제 크기 비율을 유지하고,
@@ -145,6 +150,7 @@ struct ExposeLayout {
 
     static let maxStackDepth = 2   // 맨 앞 카드 뒤로 보이는 카드 수
     static let stackShift: CGFloat = 20
+    static let titleRoom: CGFloat = 30   // 펼친 창 아래 제목 자리
 
     init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?,
          expandedSize: CGFloat = SettingsKey.defaultExpandedSize) {
@@ -162,7 +168,7 @@ struct ExposeLayout {
 
             if expandedValid && g.id == expanded {
                 // 펼친 상태: 묶음 주변에 미니 격자
-                let labelH: CGFloat = 30
+                let labelH = Self.titleRoom
                 let (grid, region) = Self.expandedGrid(for: g.windows.map { $0.frame.size }, around: cell, bounds: bounds,
                                                           fraction: expandedSize, labelH: labelH)
                 hotAreas[g.id] = region.union(area).insetBy(dx: -24, dy: -24)
@@ -216,8 +222,10 @@ struct ExposeLayout {
         return (grid.map { $0.offsetBy(dx: dx, dy: dy) }, box.offsetBy(dx: dx, dy: dy))
     }
 
+    /// 포인터 아래 맨 위 창. 다른 그룹이 펼쳐져 흐려진 창도 포함하고, 더미 뒤에 완전히 숨은 카드(opacity 0)만 뺀다.
+    /// 겹치면 z가 큰 펼친 그룹이 우선.
     func topSlot(at p: CGPoint) -> TileSlot? {
-        slots.filter { $0.opacity > 0.5 && $0.rect.contains(p) }.max { $0.z < $1.z }
+        slots.filter { $0.opacity > 0 && $0.hitRect.contains(p) }.max { $0.z < $1.z }
     }
 
     /// 포인터 아래에 있는, 창이 2개 이상인 묶음
@@ -260,7 +268,7 @@ struct ExposeView: View {
                     // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
                     let fly = !settled && slot.item.image != nil
                     let m = fly ? Self.motion(slot, origin: origin) : .identity
-                    TileView(slot: slot, highlighted: settled && slot.id == hovered && slot.opacity > 0.5,
+                    TileView(slot: slot, highlighted: settled && slot.id == hovered && slot.opacity > 0,
                              chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
                         // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
                         .frame(width: slot.rect.width, height: slot.rect.height)

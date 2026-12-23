@@ -18,7 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var skipQuitConfirm = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if Self.skipQuitConfirm { return .terminateNow }
+        // 로그아웃·재시동·시스템 종료 중에 확인 창을 띄우면 종료 전체가 막히므로 바로 끝낸다
+        if Self.skipQuitConfirm || Self.isSystemQuit(NSAppleEventManager.shared().currentAppleEvent) { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.icon = AppIcon.image
@@ -26,7 +27,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "종료하면 단축키, 핫코너, 트랙패드 제스처로 창 보기를 열 수 없습니다."
         alert.addButton(withTitle: "종료")
         alert.addButton(withTitle: "취소")
+        // 확인 창을 띄워 둔 채 시스템을 종료해도 막지 않게 (기본값은 모달 창이 떠 있으면 종료 거부)
+        alert.window.preventsApplicationTerminationWhenModal = false
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    /// 시스템이 보낸 종료 요청인지. 로그아웃·재시동·종료 때의 quit 이벤트에는 이유(kAEQuitReason)가 붙는다.
+    /// 메뉴·⌘Q는 이벤트가 없고, Dock의 "종료"는 이유가 없다.
+    static func isSystemQuit(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEQuitApplication),
+              let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+                ?? event.paramDescriptor(forKeyword: AEKeyword(kAEQuitReason)) else { return false }
+        let system = [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown]
+        return system.contains { OSType($0) == reason.typeCodeValue || OSType($0) == reason.enumCodeValue }
     }
 
     func applicationWillTerminate(_ notification: Notification) { DockAutoHideHold.end() }
@@ -42,6 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DockAutoHideHold.prepare()
         // 특수키는 표시 문자열을 현재 규칙으로 다시 계산 (예전 버전의 "?"·"Page Up" 표시 정리)
         let d = UserDefaults.standard
+        // 예전 버전에서 저장된 ⇧ 단독 조합(⇧+A 등)은 모든 앱에서 그 글자 입력을 가로채므로 기본값으로 되돌린다
+        if !KeyFormatter.isValidHotkey(keyCode: d.integer(forKey: SettingsKey.hotkeyKeyCode),
+                                       carbonModifiers: d.integer(forKey: SettingsKey.hotkeyModifiers)) {
+            d.removeObject(forKey: SettingsKey.hotkeyKeyCode)
+            d.removeObject(forKey: SettingsKey.hotkeyModifiers)
+            d.removeObject(forKey: SettingsKey.hotkeyDisplay)
+        }
         let code = d.integer(forKey: SettingsKey.hotkeyKeyCode)
         if let shown = d.string(forKey: SettingsKey.hotkeyDisplay) {
             d.set(KeyFormatter.addPlus(shown), forKey: SettingsKey.hotkeyDisplay)
@@ -67,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !PermissionGuide.allGranted { PermissionGuide.shared.show() }
         if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
-        Updater.checkInBackgroundIfDue()
+        Updater.startAutoCheck()
         // SwiftUI가 시작 시 메뉴를 설치하므로 한 박자 뒤에 교체
         DispatchQueue.main.async { MainMenu.install() }
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -126,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotKey = nil
             hotKeySpec = nil
         }
+        HotKeyStatus.shared.update(failed: d.bool(forKey: SettingsKey.hotkeyEnabled) && hotKey == nil)
 
         // 핫코너
         if d.bool(forKey: SettingsKey.hotCornerEnabled) {
@@ -265,6 +286,7 @@ private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
     @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
     @AppStorage(SettingsKey.showDockIcon) private var showDockIcon = false
+    @ObservedObject private var hotKeyStatus = HotKeyStatus.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -273,7 +295,12 @@ private struct GeneralSettingsTab: View {
                 Toggle("단축키", isOn: $hotkeyEnabled)
                 if hotkeyEnabled {
                     LabeledContent("키 조합") { HotkeyRecorder() }
-                        .help("버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘+⇧+Space, ⌃+⌥+M, F5")
+                        .help("버튼을 클릭한 뒤 원하는 키를 누르세요. 예: ⌘+⇧+Space, ⌃+⌥+M, F5\nF키가 아니면 ⌘, ⌃, ⌥ 중 하나가 필요합니다.")
+                    if hotKeyStatus.failed {
+                        Label("이 키 조합을 등록하지 못해 단축키가 동작하지 않습니다. 다른 앱이 쓰고 있을 수 있으니 다른 조합으로 바꿔 보세요.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                 }
 
                 Toggle("핫코너", isOn: $hotCornerEnabled)

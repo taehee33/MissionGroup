@@ -199,9 +199,10 @@ final class OverlayModel: ObservableObject {
     private static func thumbnailSides(for items: [WindowItem]) -> [CGWindowID: CGFloat] {
         var out: [CGWindowID: CGFloat] = [:]
         let quality = ThumbnailQuality.current.scale
+        let displays = DisplayArea.current
         for screen in NSScreen.screens {
             let b = screen.cgBounds
-            let groups = items.filter { b.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }.groupedByApp()
+            let groups = items.onDisplay(screen.displayID, among: displays).groupedByApp()
             let cells = MissionLayout.rects(for: groups, origin: b.origin, in: screen.frame.size)
             for (g, cell) in zip(groups, cells) {
                 let side = max(160, ceil(min(900, max(cell.width, cell.height) * screen.backingScaleFactor) * quality))
@@ -281,7 +282,12 @@ final class OverlayController {
     private var resignObserver: NSObjectProtocol?
     private var shown = false
 
+    /// 열기·닫기마다 증가. 닫는 도중 다시 열면(또 닫으면) 이전 닫기의 늦은 콜백과 대비 타이머가 끼어들지 못하게 한다.
+    private var session = 0
+
     var isVisible: Bool { shown }
+    /// 닫히는 애니메이션이 끝나 패널이 완전히 치워질 때까지 true
+    var isOnScreen: Bool { shown || panels.values.contains { $0.isVisible } }
 
     /// 지금 열려 있는 패널들
     private var activePanels: [OverlayPanel] = []
@@ -314,6 +320,7 @@ final class OverlayController {
             return
         }
         shown = true
+        session += 1
         DockPreviewController.shared.hide()
         model.reload()
         // 바탕화면을 아직 못 찍었으면 다시 시도 (다음에 열 때부터 보임)
@@ -361,14 +368,16 @@ final class OverlayController {
     func close() {
         guard shown else { return }
         shown = false
+        session += 1
+        let current = session
         let closing = panels.values.filter { $0.isVisible }
         var finished = false
         let finish = { [weak self] in
             // 애니메이션 완료 / 대비 타이머 중 먼저 온 쪽만
             guard !finished else { return }
             finished = true
-            // 닫히는 도중 다시 열렸으면 숨기지 않는다
-            guard let self, !self.shown else { return }
+            // 닫히는 도중 다시 열렸으면(그 뒤 또 닫혔어도) 이 닫기는 무효
+            guard let self, self.session == current else { return }
             // 숨기기 전에 완전히 투명하게 → 다음에 열 때 이번 마지막 화면이 남아 보이지 않게
             closing.forEach { $0.alphaValue = 0; $0.orderOut(nil) }
             self.model.clear()
@@ -379,7 +388,9 @@ final class OverlayController {
             // 타일이 실제 창 자리에 정확히 도착한 뒤, 패널 전체를 짧게 페이드 아웃 → 밑의 진짜 창으로 넘겨준다.
             // 패널 창 투명도로 페이드하면 화면 = a·(타일) + (1-a)·(진짜 창) 이라 배경이 창 위에 비치지 않는다.
             let selected = model.selectedID
-            let fadeOut = {
+            let fadeOut = { [weak self] in
+                // 그사이 다시 열렸으면 새로 열린 패널을 투명하게 만들지 않는다
+                guard let self, self.session == current else { return }
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = OverlayModel.handoff
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -434,7 +445,8 @@ final class OverlayController {
     }
 
     private func panel(for screen: NSScreen, isPrimary: Bool) -> OverlayPanel {
-        let root = OverlayView(model: model, displayID: screen.displayID, displayBounds: screen.cgBounds, isPrimary: isPrimary)
+        let root = OverlayView(model: model, displayID: screen.displayID, displayBounds: screen.cgBounds,
+                               displays: DisplayArea.current, isPrimary: isPrimary)
         if let p = panels[screen.displayID] {
             if p.frame != screen.frame { p.setFrame(screen.frame, display: false) }
             (p.contentView as? NSHostingView<OverlayView>)?.rootView = root
@@ -470,12 +482,43 @@ extension NSScreen {
     }
 }
 
+/// 창을 화면에 배정할 때 쓰는 디스플레이 영역 (전역 CG 좌표)
+struct DisplayArea {
+    let id: CGDirectDisplayID
+    let bounds: CGRect
+
+    @MainActor static var current: [DisplayArea] {
+        NSScreen.screens.map { DisplayArea(id: $0.displayID, bounds: $0.cgBounds) }
+    }
+
+    /// 창과 가장 많이 겹치는 화면. 중심점으로 정하면 중심이 모든 화면 밖인 창이 일부가 보여도 빠진다.
+    /// 똑같이 겹치면 앞의 화면, 어디와도 겹치지 않으면 nil → 한 창은 많아야 한 화면에만 배정된다.
+    static func best(for frame: CGRect, among displays: [DisplayArea]) -> CGDirectDisplayID? {
+        var best: (id: CGDirectDisplayID, area: CGFloat)?
+        for d in displays {
+            let r = d.bounds.intersection(frame)
+            let area = r.width * r.height   // 겹치지 않으면 크기 0
+            if area > (best?.area ?? 0) { best = (d.id, area) }
+        }
+        return best?.id
+    }
+}
+
+extension Array where Element == WindowItem {
+    /// `id` 화면에 배정된 창만 (순서 유지)
+    func onDisplay(_ id: CGDirectDisplayID, among displays: [DisplayArea]) -> [WindowItem] {
+        filter { DisplayArea.best(for: $0.frame, among: displays) == id }
+    }
+}
+
 // MARK: - Views
 
 struct OverlayView: View {
     @ObservedObject var model: OverlayModel
     let displayID: CGDirectDisplayID
     let displayBounds: CGRect
+    /// 열 때의 전체 화면 구성 (창마다 어느 화면에 보일지 정하는 데 씀)
+    let displays: [DisplayArea]
     let isPrimary: Bool
     @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
     @AppStorage(SettingsKey.blurBackground) private var blur = true
@@ -520,7 +563,7 @@ struct OverlayView: View {
                     Text("창 목록을 가져오지 못했습니다\n\(msg)").multilineTextAlignment(.center).foregroundStyle(.white)
                 }
             case .ready(let all):
-                let items = all.filter { displayBounds.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+                let items = all.onDisplay(displayID, among: displays)
                 if items.isEmpty {
                     if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
                 } else {
