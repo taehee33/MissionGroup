@@ -7,30 +7,65 @@ enum DockEdge { case bottom, left, right }
 struct DockPreviewLayout {
     static let padding: CGFloat = 12, gap: CGFloat = 12
     static let headerH: CGFloat = 24, titleH: CGFloat = 20
-    /// 아이콘과 패널 사이
-    static let iconGap: CGFloat = 6
+    /// 아이콘 영역과 패널 사이. Dock이 알려 주는 영역에는 그림 바깥 여백이 있고 macOS 이름표의 꼬리가 그 안까지 내려온다
+    /// → 여백만큼 겹쳐 놓아 이름표를 완전히 덮는다 (아이콘 그림은 가리지 않음).
+    static let iconGap: CGFloat = -8
+
+    /// 사용자가 정하는 크기
+    struct Options {
+        var height: CGFloat = 130          // 썸네일 높이
+        var maxWidth: CGFloat = 260        // 썸네일 최대 너비
+        var panelWidth: CGFloat = 0.9      // 패널 최대 너비 (화면 대비)
+        var panelHeight: CGFloat = 0.75    // 패널 최대 높이 (화면 대비)
+    }
     private static let minHeight: CGFloat = 48
 
     /// 썸네일 영역 (제목은 이 영역 아래 titleH만큼)
     let tiles: [CGRect]
     let size: CGSize
 
+    /// 창이 없는 앱의 안내 패널 (썸네일 없음)
+    static func message(minWidth: CGFloat = 0) -> DockPreviewLayout {
+        DockPreviewLayout(tiles: [], size: CGSize(width: max(190, minWidth), height: 82))
+    }
+
+    private init(tiles: [CGRect], size: CGSize) {
+        self.tiles = tiles
+        self.size = size
+    }
+
     /// 썸네일 높이를 `height`로 맞추고 줄을 나눈다. 아래 Dock은 가로로, 옆 Dock은 세로로 늘어놓고
     /// 화면을 넘으면 줄(칸)을 늘리다가, 그래도 넘치면 썸네일을 줄인다.
-    init(windows: [CGSize], height: CGFloat, edge: DockEdge, screen: CGSize) {
-        let limit = CGSize(width: screen.width * 0.9, height: screen.height * 0.75)
-        var h = height
-        var best = Self.arrange(windows, h: h, edge: edge, limit: limit)
-        while h > Self.minHeight, best.size.width > limit.width || best.size.height > limit.height {
-            h = max(Self.minHeight, (h * 0.9).rounded(.down))
-            best = Self.arrange(windows, h: h, edge: edge, limit: limit)
-        }
+    /// minWidth: 패널 최소 너비 (긴 앱 이름과 그 뒤의 macOS 이름표를 덮을 만큼)
+    init(windows: [CGSize], options o: Options, minWidth: CGFloat = 0, edge: DockEdge, screen: CGSize) {
+        // 옆 Dock은 커진 아이콘이 차지하는 너비를 남겨 둔다
+        let maxW: CGFloat = edge == .bottom ? 0.95 : 0.8
+        let full = CGSize(width: screen.width * min(0.9, maxW), height: screen.height * 0.75)
+        let wanted = CGSize(width: screen.width * min(o.panelWidth, maxW), height: screen.height * o.panelHeight)
+        let fit = Self.shrink(windows, o, minWidth: minWidth, edge: edge, limit: wanted)
+        // 창이 너무 많아 정한 크기에 도저히 안 들어가면 화면에 맞춘다
+        let ok = fit.size.width <= max(full.width, wanted.width) && fit.size.height <= full.height
+        let best = ok ? fit : Self.shrink(windows, o, minWidth: minWidth, edge: edge, limit: full)
         tiles = best.tiles
         size = best.size
     }
 
-    private static func arrange(_ windows: [CGSize], h: CGFloat, edge: DockEdge, limit: CGSize) -> (tiles: [CGRect], size: CGSize) {
-        let widths = windows.map { (h * min(max($0.width / max($0.height, 1), 0.6), 2)).rounded() }
+    private static func shrink(_ windows: [CGSize], _ o: Options, minWidth: CGFloat, edge: DockEdge,
+                               limit: CGSize) -> (tiles: [CGRect], size: CGSize) {
+        var h = o.height
+        func arranged() -> (tiles: [CGRect], size: CGSize) {
+            arrange(windows, h: h, maxW: max(40, o.maxWidth * h / o.height), minWidth: minWidth, edge: edge, limit: limit)
+        }
+        var best = arranged()
+        while h > minHeight, best.size.width > limit.width || best.size.height > limit.height {
+            h = max(minHeight, (h * 0.9).rounded(.down))
+            best = arranged()
+        }
+        return best
+    }
+
+    private static func arrange(_ windows: [CGSize], h: CGFloat, maxW: CGFloat, minWidth: CGFloat, edge: DockEdge, limit: CGSize) -> (tiles: [CGRect], size: CGSize) {
+        let widths = windows.map { min(h * max($0.width / max($0.height, 1), 0.6), maxW).rounded() }
         let rowH = h + titleH + gap
         var rows: [[Int]] = [[]]
         if edge == .bottom {
@@ -46,7 +81,7 @@ struct DockPreviewLayout {
             rows = stride(from: 0, to: windows.count, by: perRow).map { Array($0..<min($0 + perRow, windows.count)) }
         }
         let rowW = rows.map { r in r.reduce(0) { $0 + widths[$1] } + gap * CGFloat(max(0, r.count - 1)) }
-        let inner = max(rowW.max() ?? 0, 120)   // 창이 아주 좁아도 앱 이름이 들어가게
+        let inner = max(rowW.max() ?? 0, 120, minWidth - padding * 2)   // 창이 아주 좁아도 앱 이름이 들어가게
         var tiles = [CGRect](repeating: .zero, count: windows.count)
         for (n, row) in rows.enumerated() {
             var x = padding + ((inner - rowW[n]) / 2).rounded()
@@ -96,7 +131,7 @@ struct DockPreviewLayout {
 
     /// 마우스가 여기 있으면 패널을 유지한다: 패널 + 아이콘으로 이어지는 틈
     static func keepZone(panel: CGRect, edge: DockEdge) -> CGRect {
-        let m: CGFloat = 6, bridge = iconGap + 6
+        let m: CGFloat = 6, bridge = max(0, iconGap) + 6
         var z = panel.insetBy(dx: -m, dy: -m)
         switch edge {
         case .bottom: z.size.height += bridge

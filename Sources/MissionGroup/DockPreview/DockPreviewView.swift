@@ -4,8 +4,12 @@ import SwiftUI
 @MainActor
 final class DockPreviewModel: ObservableObject {
     @Published var appName = ""
+    @Published var appIcon: NSImage?
+    /// 창이 없는 앱의 안내 문구. nil이면 썸네일을 보여 준다.
+    @Published var message: String?
+    @Published var messageHovered = false
     @Published var items: [WindowItem] = []
-    @Published var layout = DockPreviewLayout(windows: [], height: 100, edge: .bottom, screen: .zero)
+    @Published var layout = DockPreviewLayout.message()
     @Published var hovered: CGWindowID?
 }
 
@@ -15,7 +19,7 @@ struct DockPreviewView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             HStack(spacing: 6) {
-                if let icon = model.items.first?.appIcon {
+                if let icon = model.appIcon {
                     Image(nsImage: icon).resizable().frame(width: 16, height: 16)
                 }
                 Text(model.appName).font(.system(size: 12, weight: .semibold)).lineLimit(1)
@@ -23,13 +27,25 @@ struct DockPreviewView: View {
             .frame(width: max(0, model.layout.size.width - DockPreviewLayout.padding * 2), height: 16)
             .offset(x: DockPreviewLayout.padding, y: DockPreviewLayout.padding - 2)
 
+            if let message = model.message {
+                VStack(spacing: 3) {
+                    Text(message).font(.system(size: 12))
+                    Text("클릭하면 앱 열기").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(width: model.layout.size.width, height: model.layout.size.height - DockPreviewLayout.padding * 2 - 18)
+                .offset(y: DockPreviewLayout.padding + 18)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+            }
+
             ForEach(Array(zip(model.items, model.layout.tiles)), id: \.0.id) { item, rect in
                 tile(item, rect)
             }
         }
         .frame(width: model.layout.size.width, height: model.layout.size.height, alignment: .topLeading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(nsColor: .separatorColor)))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(
+            model.messageHovered ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: model.messageHovered ? 2 : 1))
     }
 
     private func tile(_ item: WindowItem, _ rect: CGRect) -> some View {
@@ -40,6 +56,8 @@ struct DockPreviewView: View {
             thumbnail(item)
                 .frame(width: image.width, height: image.height)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .opacity(item.isMinimized && !on ? 0.6 : 1)
+                .overlay(alignment: .topLeading) { if item.isMinimized { minimizedBadge } }
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: on ? 3 : 0))
                 .frame(width: rect.width, height: rect.height)
             Text(title)
@@ -50,8 +68,20 @@ struct DockPreviewView: View {
         }
         .offset(x: rect.minX, y: rect.minY)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
+        .accessibilityLabel(item.isMinimized ? "\(title), 최소화됨" : title)
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// macOS 창의 노란 최소화 버튼과 같은 모양
+    private var minimizedBadge: some View {
+        Image(systemName: "minus")
+            .font(.system(size: 9, weight: .heavy))
+            .foregroundStyle(Color(red: 0.60, green: 0.34, blue: 0.07))
+            .frame(width: 16, height: 16)
+            .background(Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)))
+            .overlay(Circle().strokeBorder(.black.opacity(0.15), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+            .padding(5)
     }
 
     @ViewBuilder private func thumbnail(_ item: WindowItem) -> some View {

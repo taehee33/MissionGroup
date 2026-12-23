@@ -33,6 +33,10 @@ enum WindowActivator {
         DispatchQueue.global(qos: .userInteractive).async {
             let axApp = AXUIElementCreateApplication(item.pid)
             let window = findWindow(in: axApp, matching: item)
+            // 최소화된 창을 펼치는 호출은 애니메이션이 끝날 때까지 늦어질 수 있다 → 앱부터 앞으로 가져온다
+            if fromInactiveApp, item.isMinimized {
+                AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            }
             if let window {
                 AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                 AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -57,6 +61,7 @@ enum WindowActivator {
         if item.pid == ProcessInfo.processInfo.processIdentifier {
             if let w = NSApp.windows.first(where: { $0.windowNumber == Int(item.id) }) {
                 NSApp.activate(ignoringOtherApps: true)
+                if w.isMiniaturized { w.deminiaturize(nil) }
                 w.makeKeyAndOrderFront(nil)
             }
             return
@@ -80,6 +85,26 @@ enum WindowActivator {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             }
+        }
+    }
+
+    /// 앱의 최소화된 창 (번호, 제목, 원래 크기). 상대 앱의 응답을 기다리므로 메인 스레드에서 부르지 않는다.
+    static func minimizedWindows(pid: pid_t) -> [(id: CGWindowID, title: String, frame: CGRect)] {
+        guard isTrusted else { return [] }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)   // 응답 없는 앱 때문에 미리보기가 늦어지지 않게
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return [] }
+        return windows.compactMap { w in
+            var min: CFTypeRef?, title: CFTypeRef?
+            var id: CGWindowID = 0
+            guard AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &min) == .success,
+                  (min as? Bool) == true,
+                  _AXUIElementGetWindow(w, &id) == .success, id != 0,
+                  let f = frame(of: w), f.width > 0, f.height > 0 else { return nil }
+            AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &title)
+            return (id, title as? String ?? "", f)
         }
     }
 

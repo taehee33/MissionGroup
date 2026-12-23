@@ -60,6 +60,9 @@ enum SettingsKey {
     static let dockPreviewEnabled = "dockPreview.enabled"
     static let dockPreviewDelayMs = "dockPreview.delayMs"
     static let dockPreviewSize = "dockPreview.size"         // 썸네일 높이 (pt)
+    static let dockPreviewWidth = "dockPreview.width"       // 썸네일 최대 너비 (pt)
+    static let dockPreviewPanelWidth = "dockPreview.panelWidth"    // 화면 대비 0.3 ~ 0.95
+    static let dockPreviewPanelHeight = "dockPreview.panelHeight"  // 화면 대비 0.2 ~ 0.75
     static let dockPreviewKeepDock = "dockPreview.keepDock"
     static let dockPreviewRestoreAutoHide = "dockPreview.restoreAutoHide"  // 내부용: 자동 숨김을 되돌려야 함
     static let showDockIcon = "app.showDockIcon"
@@ -74,6 +77,9 @@ enum SettingsKey {
     static let defaultExpandedSize = 0.55    // 펼친 그룹: 화면 절반 남짓 (너무 크지도 작지도 않게)
     static let defaultDockPreviewDelayMs = 150.0
     static let defaultDockPreviewSize = 130.0
+    static let defaultDockPreviewWidth = 260.0
+    static let defaultDockPreviewPanelWidth = 0.9
+    static let defaultDockPreviewPanelHeight = 0.75
     static let defaultHotkeyKeyCode = kVK_UpArrow
     static let defaultHotkeyModifiers = optionKey | cmdKey
     static let defaultHotkeyDisplay = "⌥+⌘+↑"
@@ -84,6 +90,9 @@ enum SettingsKey {
             dockPreviewKeepDock: true,
             dockPreviewDelayMs: defaultDockPreviewDelayMs,
             dockPreviewSize: defaultDockPreviewSize,
+            dockPreviewWidth: defaultDockPreviewWidth,
+            dockPreviewPanelWidth: defaultDockPreviewPanelWidth,
+            dockPreviewPanelHeight: defaultDockPreviewPanelHeight,
             showDockIcon: false,
             autoCheckUpdates: true,
             hotkeyEnabled: true,
