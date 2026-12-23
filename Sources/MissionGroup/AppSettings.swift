@@ -128,6 +128,13 @@ enum KeyFormatter {
         return m
     }
 
+    static let fKeys: Set<Int> = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12]
+
+    /// 전역 단축키로 써도 되는 조합인지. ⇧만으로는 일반 글자 입력(⇧+A = "A")과 구분되지 않아 받지 않는다.
+    static func isValidHotkey(keyCode: Int, carbonModifiers m: Int) -> Bool {
+        fKeys.contains(keyCode) || m & (cmdKey | controlKey | optionKey) != 0
+    }
+
     /// 맥북에서 fn + 키로 입력되는 키들 → fn을 붙여 원래 키 모양으로 표시
     static let fnKeys: [Int: String] = [
         kVK_PageUp: "↑", kVK_PageDown: "↓", kVK_Home: "←", kVK_End: "→", kVK_ForwardDelete: "⌫",
@@ -174,7 +181,7 @@ enum KeyFormatter {
         ]
 }
 
-/// 클릭 후 원하는 키 조합을 누르면 저장. ESC = 취소. 수식키가 하나 이상 있어야 한다(F키 제외).
+/// 클릭 후 원하는 키 조합을 누르면 저장. ESC = 취소. ⌘·⌃·⌥ 중 하나 이상이 있어야 한다(F키 제외).
 struct HotkeyRecorder: View {
     @AppStorage(SettingsKey.hotkeyKeyCode) private var keyCode = SettingsKey.defaultHotkeyKeyCode
     @AppStorage(SettingsKey.hotkeyModifiers) private var modifiers = SettingsKey.defaultHotkeyModifiers
@@ -206,8 +213,7 @@ struct HotkeyRecorder: View {
             let code = Int(e.keyCode)
             if code == kVK_Escape { stop(); return nil }
             let mods = KeyFormatter.carbonModifiers(e.modifierFlags)
-            let isFKey = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12].contains(code)
-            guard mods != 0 || isFKey else { NSSound.beep(); return nil }
+            guard KeyFormatter.isValidHotkey(keyCode: code, carbonModifiers: mods) else { NSSound.beep(); return nil }
             keyCode = code
             modifiers = mods
             display = KeyFormatter.display(keyCode: code, carbonModifiers: mods, characters: e.charactersIgnoringModifiers)
