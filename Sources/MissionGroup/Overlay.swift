@@ -314,6 +314,7 @@ final class OverlayController {
             return
         }
         shown = true
+        DockPreviewController.shared.hide()
         model.reload()
         // 바탕화면을 아직 못 찍었으면 다시 시도 (다음에 열 때부터 보임)
         if NSScreen.screens.contains(where: { Wallpaper.images[$0.displayID] == nil }) { Wallpaper.refresh() }
