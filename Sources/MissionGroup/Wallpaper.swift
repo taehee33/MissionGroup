@@ -9,7 +9,8 @@ enum Wallpaper {
     private static var refreshing = false
     private static var screenObserver: NSObjectProtocol?
 
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: SettingsKey.showWallpaper) }
+    /// 창 뒤 배경이나 데스크탑 줄에 쓸 때
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: SettingsKey.showWallpaper) || DesktopStripModel.enabled }
 
     /// 시작 시 한 번. 이후 모니터 구성이 바뀌면 다시 찍는다.
     static func start() {
@@ -25,13 +26,17 @@ enum Wallpaper {
     static func refresh() {
         guard enabled, !refreshing else { return }
         refreshing = true
+        // 전체 화면 앱의 데스크탑은 바탕화면이 검게 찍힌다 → 전에 찍은 것을 계속 쓴다
+        let fullScreen = Set(Desktops.current().filter { $0.value.contains { $0.isCurrent && $0.isFullScreen } }.keys)
+        let kept = images.filter { fullScreen.contains($0.key) }
         let canCapture = WindowCatalog.hasScreenCapturePermission
         // 캡처가 안 될 때(권한 없음·실패) 쓸 바탕화면 파일
         let files = NSScreen.screens.compactMap { s in
             NSWorkspace.shared.desktopImageURL(for: s).map { (s.displayID, $0, max(s.frame.width, s.frame.height) * s.backingScaleFactor) }
         }
         Task.detached(priority: .utility) {
-            var shots = canCapture ? await capture() : [:]
+            var shots = (canCapture ? await capture() : [:]).filter { !fullScreen.contains($0.key) }
+            shots.merge(kept) { _, old in old }
             for (id, url, side) in files where shots[id] == nil {
                 if let img = loadFile(url, maxSide: side) { shots[id] = img }
             }

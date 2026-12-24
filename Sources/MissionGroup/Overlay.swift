@@ -92,6 +92,7 @@ final class OverlayModel: ObservableObject {
         queue = []
         hoverTask?.cancel()
         sharpenTask?.cancel()
+        strip.stop()
     }
     var onClose: () -> Void = {}
 
@@ -132,8 +133,33 @@ final class OverlayModel: ObservableObject {
         return []
     }
 
+    /// 화면 위쪽의 데스크탑 줄
+    let strip = DesktopStripModel()
+    /// 닫은 뒤 옮겨 갈 데스크탑
+    private(set) var pickedDesktop: (id: Int, display: CGDirectDisplayID)?
+
+    /// 데스크탑을 만들거나 지우는 중. 뒤에서 미션 컨트롤이 열렸다 닫히므로 그동안은 닫지도, 입력을 받지도 않는다.
+    @Published var editingDesktops = false
+    var onAddDesktop: (CGDirectDisplayID) -> Void = { _ in }
+    var onRemoveDesktop: (Desktop, CGDirectDisplayID) -> Void = { _, _ in }
+
+    func loadStrip() {
+        let gen = generation
+        strip.load(displays: displays) { [weak self] in
+            // 창 보기의 첫 캡처가 끝난 뒤에
+            while let self, gen == self.generation, !self.closing, !Task.isCancelled, self.opening || !self.firstShotsDone {
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+    }
+
     private func resetInteraction() {
         displays = DisplayArea.current
+        pickedDesktop = nil
+        loadStrip()
+        for i in displays.indices where strip.desktops[displays[i].id]?.isEmpty == false {
+            displays[i].strip = DesktopStrip.height(screen: displays[i].bounds.height, notch: displays[i].notch)
+        }
         expandedSize = UserDefaults.standard.double(forKey: SettingsKey.expandedSize)
         queue = []
         focusedID = nil
@@ -150,12 +176,12 @@ final class OverlayModel: ObservableObject {
 
     func layout(on display: DisplayArea) -> ExposeLayout {
         ExposeLayout(items: items.onDisplay(display.id, among: displays), matches: matches.map(Set.init),
-                     origin: display.bounds.origin, bounds: display.bounds.size,
-                     expanded: expanded?.display == display.id ? expanded?.id : nil, expandedSize: expandedSize)
+                     origin: display.bounds.origin, bounds: display.gridSize,
+                     expanded: expanded?.display == display.id ? expanded?.id : nil, expandedSize: expandedSize, top: display.strip)
     }
 
     func receive(_ input: OverlayInput) {
-        guard !closing else { return }
+        guard !closing, !editingDesktops else { return }
         guard opening else { handle(input); return }
         switch input {
         case .escape where queue.isEmpty:
@@ -187,6 +213,19 @@ final class OverlayModel: ObservableObject {
             }
             return
         }
+        if case .desktop(let desktop, let display) = input {
+            if !desktop.isCurrent { pickedDesktop = (desktop.id, display) }
+            onClose()
+            return
+        }
+        if case .addDesktop(let display) = input {
+            onAddDesktop(display)
+            return
+        }
+        if case .removeDesktop(let desktop, let display) = input {
+            onRemoveDesktop(desktop, display)
+            return
+        }
 
         // 키보드를 쓰기 시작하면 마우스가 하려던 펼치기·접기는 취소
         keyAnchor = mouseLocation()
@@ -194,7 +233,7 @@ final class OverlayModel: ObservableObject {
         hoverTask?.cancel()
 
         switch input {
-        case .tap: break
+        case .tap, .desktop, .addDesktop, .removeDesktop: break
         case .query(let text): search(text)
         case .move(let dir):
             navigate { cur, stops in
@@ -366,6 +405,7 @@ final class OverlayModel: ObservableObject {
         motionID += 1   // 닫다가 다시 열었으면 닫는 움직임의 끝 신호는 무시
         moving = false
         captureSources = [:]
+        firstShotsDone = false
         sharpSides = [:]
         resetInteraction()
         flyDeadline = Date().addingTimeInterval(Self.flyWait)
@@ -408,6 +448,31 @@ final class OverlayModel: ObservableObject {
             guard await self.capture(cached, gen: gen) else { return }
             // 3) 모두 채운 뒤, 실제로 보이는 크기보다 작게 찍은 창만 선명하게 다시
             self.captureSources = sc
+            self.firstShotsDone = true
+            self.sharpen()
+        }
+    }
+
+    /// 열려 있는 채로 창 목록을 다시 읽는다. 이미 찍은 그림은 그대로 쓰고 새로 들어온 창만 찍는다.
+    func refreshWindows() {
+        guard case .ready(let old) = state, !closing else { return }
+        let images = Dictionary(old.map { ($0.id, $0.image) }, uniquingKeysWith: { a, _ in a })
+        var new = WindowCatalog.quickList()
+        guard Set(new.map(\.id)) != Set(old.map(\.id)) else { return }
+        for i in new.indices where new[i].image == nil { new[i].image = images[new[i].id] ?? strip.images[new[i].id] }
+        withAnimation(Self.spring) { state = .ready(new) }
+        refreshAfterRemoval()
+
+        let gen = generation, myPID = ProcessInfo.processInfo.processIdentifier
+        let sides = ThumbnailSize.first(for: new, displays: displays, quality: ThumbnailQuality.current.scale)
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let sc = try? await WindowCatalog.shareableWindows(), let self, gen == self.generation else { return }
+            let targets = new.filter { $0.pid != myPID && images[$0.id].flatMap { $0 } == nil }
+                .compactMap { i in sc[i.id].map { (id: i.id, window: $0, side: sides[i.id] ?? ThumbnailSize.firstLimit) } }
+            guard await self.capture(targets, gen: gen) else { return }
+            self.captureSources = sc
+            self.firstShotsDone = true
             self.sharpen()
         }
     }
@@ -435,6 +500,8 @@ final class OverlayModel: ObservableObject {
 
     /// 첫 캡처가 끝난 뒤 다시 찍을 때 쓸 창 (비어 있으면 아직 첫 캡처 중)
     private var captureSources: [CGWindowID: SCWindow] = [:]
+    /// 창이 하나도 없어 captureSources가 비어 있을 때도 첫 캡처가 끝났는지 알 수 있게
+    private var firstShotsDone = false
     /// 창마다 마지막으로 요청한 크기. 창이 그보다 작게 찍혀도 같은 크기로 되풀이해 찍지 않게 한다.
     private var sharpSides: [CGWindowID: CGFloat] = [:]
     private var sharpenTask: Task<Void, Never>?
@@ -558,15 +625,20 @@ final class OverlayModel: ObservableObject {
 
 // MARK: - Panel
 
+/// 키 패널이 아닌 모니터에서도 첫 클릭이 바로 먹게 한다 (기본은 첫 클릭을 포커스 옮기는 데만 쓴다)
+final class OverlayHostingView: NSHostingView<OverlayView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class OverlayPanel: NSPanel {
-    let host: NSHostingView<OverlayView>
+    let host: OverlayHostingView
     /// 키 입력이 들어오기 직전. 어느 모니터의 패널이든 글 상자가 받도록 옮겨 온다.
     var onNeedsInput: (OverlayPanel) -> Void = { _ in }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     init(frame: NSRect, root: OverlayView) {
-        host = NSHostingView(rootView: root)
+        host = OverlayHostingView(rootView: root)
         super.init(contentRect: frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         // 글 상자를 함께 얹기 위해 한 겹 감싼다
         let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -618,6 +690,10 @@ final class OverlayController {
 
     init() {
         model.onClose = { [weak self] in self?.close() }
+        model.onAddDesktop = { [weak self] display in self?.editDesktops { await Desktops.add(on: display) } }
+        model.onRemoveDesktop = { [weak self] desktop, display in
+            self?.editDesktops { await Desktops.remove(desktop.id, on: display) }
+        }
         model.onReveal = { [weak self] in
             guard let self, self.shown else { return }
             let panels = self.activePanels
@@ -693,7 +769,7 @@ final class OverlayController {
     }
 
     func close() {
-        guard shown else { return }
+        guard shown, !model.editingDesktops else { return }
         shown = false
         input.accepting = false
         input.reset()
@@ -711,7 +787,22 @@ final class OverlayController {
             // 숨기기 전에 완전히 투명하게 → 다음에 열 때 이번 마지막 화면이 남아 보이지 않게
             closing.forEach { $0.alphaValue = 0; $0.orderOut(nil) }
             self.model.clear()
-            Wallpaper.refresh()   // 닫혀 있는 동안 바탕화면을 다시 찍어 둔다
+            // 닫혀 있는 동안 바탕화면을 다시 찍어 둔다 (데스크탑을 옮기는 중이면 밀리는 화면이 찍히므로 옮긴 뒤에)
+            if self.model.pickedDesktop == nil { Wallpaper.refresh() }
+        }
+        if let desktop = model.pickedDesktop {
+            // 다른 데스크탑으로: 창이 제자리로 돌아가는 것을 기다리지 않고 바로 걷은 뒤, 시스템의 전환 움직임에 맡긴다
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.12
+                closing.forEach { $0.animator().alphaValue = 0 }
+            }) {
+                MainActor.assumeIsolated {
+                    finish()
+                    guard self.session == current else { return }
+                    self.go(to: desktop.id, on: desktop.display)
+                }
+            }
+            return
         }
         if OverlayModel.movesWindows {
             // 타일이 실제 창 자리로 돌아가 정확히 겹치면 페이드 없이 패널을 치운다 (밑에 진짜 창이 그대로 있음)
@@ -748,6 +839,51 @@ final class OverlayController {
             closing.forEach { $0.animator().alphaValue = 0 }
         }) {
             MainActor.assumeIsolated { finish() }
+        }
+    }
+
+    private func editDesktops(_ edit: @escaping @MainActor () async -> Bool) {
+        guard WindowActivator.isTrusted else {
+            close()
+            PermissionGuide.shared.show()
+            return
+        }
+        model.editingDesktops = true
+        let key = activePanels.first { $0.isKeyWindow }
+        Task {
+            // 배경이 불투명한 바탕화면으로 바뀐 것이 화면에 나간 뒤에 (흐리게·어둡게면 뒤의 미션 컨트롤이 비친다)
+            try? await Task.sleep(for: .milliseconds(50))
+            if await !edit() { NSSound.beep() }   // 더 만들 수 없을 때 등
+            // 지운 데스크탑의 창이 지금 데스크탑으로 넘어왔거나, 지금 데스크탑이 지워져 옆으로 옮겨 왔을 수 있다
+            model.refreshWindows()
+            model.loadStrip()
+            // 미션 컨트롤이 가져간 키 입력을 되찾는다
+            NSApp.activate(ignoringOtherApps: true)
+            (key ?? activePanels.first)?.makeKeyAndOrderFront(nil)
+            model.editingDesktops = false
+        }
+    }
+
+    private func go(to desktop: Int, on display: CGDirectDisplayID) {
+        // 단축키를 대신 누르는 데 필요
+        guard WindowActivator.isTrusted else { PermissionGuide.shared.show(); return }
+        Task {
+            let result = await Desktops.go(to: desktop, on: display)
+            guard result == .shortcutOff else {
+                try? await Task.sleep(for: .seconds(1))   // 밀리는 움직임이 끝난 뒤
+                if !shown { Wallpaper.refresh() }
+                return
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.icon = AppIcon.image
+            alert.messageText = "데스크탑 전환 단축키가 꺼져 있습니다"
+            alert.informativeText = "시스템 설정 ▸ 키보드 ▸ 키보드 단축키 ▸ Mission Control에서 '왼쪽 Space로 이동'과 '오른쪽 Space로 이동'을 켜 주세요."
+            alert.addButton(withTitle: "키보드 설정 열기")
+            alert.addButton(withTitle: "취소")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            }
         }
     }
 
@@ -801,11 +937,11 @@ final class OverlayController {
 
     private func attachInput(to panel: OverlayPanel) {
         guard let content = panel.contentView else { return }
-        if input.superview !== content {
-            content.addSubview(input)
-            // 입력기의 후보 창이 검색어 표시 바로 아래에 뜨도록
-            input.setFrameOrigin(NSPoint(x: content.bounds.midX - 100, y: content.bounds.maxY - SearchField.bottom - 24))
-        }
+        if input.superview !== content { content.addSubview(input) }
+        // 입력기의 후보 창이 검색어 표시 바로 아래에 뜨도록
+        let strip = model.displays.first { $0.id == panel.screen?.displayID }?.strip ?? 0
+        let origin = NSPoint(x: content.bounds.midX - 100, y: content.bounds.maxY - SearchField.bottom(strip: strip) - 24)
+        if input.frame.origin != origin { input.setFrameOrigin(origin) }
         if panel.firstResponder !== input { panel.makeFirstResponder(input) }
     }
 }
@@ -826,9 +962,14 @@ struct DisplayArea {
     let id: CGDirectDisplayID
     let bounds: CGRect
     var scale: CGFloat = 2   // 포인트당 픽셀 수
+    var notch: CGFloat = 0   // 카메라 때문에 위쪽에 비워 둘 높이
+    /// 위쪽 데스크탑 줄의 높이 (끄면 0)
+    var strip: CGFloat = 0
+    /// 데스크탑 줄을 뺀, 창을 늘어놓을 크기
+    var gridSize: CGSize { CGSize(width: bounds.width, height: bounds.height - strip) }
 
     @MainActor static var current: [DisplayArea] {
-        NSScreen.screens.map { DisplayArea(id: $0.displayID, bounds: $0.cgBounds, scale: $0.backingScaleFactor) }
+        NSScreen.screens.map { DisplayArea(id: $0.displayID, bounds: $0.cgBounds, scale: $0.backingScaleFactor, notch: $0.safeAreaInsets.top) }
     }
 
     /// 창과 가장 많이 겹치는 화면. 중심점으로 정하면 중심이 모든 화면 밖인 창이 일부가 보여도 빠진다.
@@ -865,7 +1006,7 @@ struct OverlayView: View {
     var body: some View {
         ZStack {
             Group {
-                if showWallpaper, let wp = Wallpaper.images[displayID] {
+                if showWallpaper || model.editingDesktops, let wp = Wallpaper.images[displayID] {
                     // 미션 컨트롤처럼 창 뒤에 바탕화면이 보이게 (살짝 어둡게)
                     ZStack {
                         Image(decorative: wp, scale: 1)
@@ -917,8 +1058,22 @@ struct OverlayView: View {
                 }
             }
 
+            if let display = model.displays.first(where: { $0.id == displayID }), display.strip > 0,
+               case .ready(let all) = model.state {
+                DesktopStrip(desktops: model.strip.desktops[displayID] ?? [], display: display,
+                             currentItems: all.onDisplay(displayID, among: model.displays), model: model.strip,
+                             onPick: { model.receive(.desktop($0, displayID)) },
+                             onAdd: { model.receive(.addDesktop(displayID)) },
+                             onRemove: { model.receive(.removeDesktop($0, displayID)) })
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    // 창과 함께 나타나고 사라진다. 투명할 때 아래의 빈 곳 클릭을 막지 않게.
+                    .opacity(model.settled ? 1 : 0)
+                    .allowsHitTesting(model.settled)
+            }
+
             if isPrimary, model.matches != nil {
-                SearchField(query: model.query, empty: model.matches?.isEmpty == true)
+                SearchField(query: model.query, empty: model.matches?.isEmpty == true,
+                            strip: model.displays.first { $0.id == displayID }?.strip ?? 0)
                     .opacity(model.settled ? 1 : 0)
                     .allowsHitTesting(false)
             }
@@ -931,11 +1086,14 @@ struct OverlayView: View {
 struct SearchField: View {
     let query: String
     let empty: Bool
+    /// 위쪽 데스크탑 줄의 높이
+    var strip: CGFloat = 0
 
-    private static let top: CGFloat = 44   // 노치·메뉴 막대 아래
+    /// 노치·메뉴 막대 아래. 데스크탑 줄이 있으면 그 아래.
+    private static func top(strip: CGFloat) -> CGFloat { strip > 0 ? strip + 12 : 44 }
     private static let height: CGFloat = 36
     /// 화면 위에서 표시 아래쪽까지의 거리. 타일은 이보다 아래에서 시작한다.
-    static let bottom = top + height
+    static func bottom(strip: CGFloat) -> CGFloat { top(strip: strip) + height }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -951,7 +1109,7 @@ struct SearchField: View {
             .frame(height: Self.height)
             .background(Capsule().fill(.black.opacity(0.65)))
             .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
-            .padding(.top, Self.top)
+            .padding(.top, Self.top(strip: strip))
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

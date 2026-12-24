@@ -9,6 +9,9 @@ enum OverlayInput {
     case toggleGroup
     case escape
     case tap(CGPoint, CGDirectDisplayID)
+    case desktop(Desktop, CGDirectDisplayID)
+    case addDesktop(CGDirectDisplayID)
+    case removeDesktop(Desktop, CGDirectDisplayID)
 }
 
 /// 키보드 입력을 받는 보이지 않는 글 상자.

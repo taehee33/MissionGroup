@@ -56,6 +56,7 @@ enum SettingsKey {
     static let fadeMs = "overlay.fadeMs"
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
+    static let showDesktops = "overlay.showDesktops"
     static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
     static let dockPreviewEnabled = "dockPreview.enabled"
     static let dockPreviewDelayMs = "dockPreview.delayMs"
@@ -111,6 +112,7 @@ enum SettingsKey {
             fadeMs: defaultFadeMs,
             windowMotion: true,
             showWallpaper: true,
+            showDesktops: false,
             expandedSize: defaultExpandedSize,
         ])
     }
