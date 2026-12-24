@@ -389,6 +389,7 @@ private struct OverlaySettingsTab: View {
     @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
+    @AppStorage(SettingsKey.showDesktops) private var showDesktops = false
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
     @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
@@ -398,7 +399,7 @@ private struct OverlaySettingsTab: View {
 
     /// 이 탭이 바꾸는 키. "기본값으로 되돌리기"가 지운다 (registerDefaults 값으로 돌아감).
     private static let keys = [
-        SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount,
+        SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount, SettingsKey.showDesktops,
         SettingsKey.hoverDelayMs, SettingsKey.expandedSize, SettingsKey.windowMotion,
         SettingsKey.fadeMs, SettingsKey.thumbnailQuality, SettingsKey.thumbnailCache,
     ]
@@ -414,7 +415,7 @@ private struct OverlaySettingsTab: View {
     }
 
     private var isDefault: Bool {
-        showWallpaper && blurBackground
+        showWallpaper && blurBackground && !showDesktops
             && blurAmount == SettingsKey.defaultBlurAmount
             && hoverDelayMs == SettingsKey.defaultHoverDelayMs
             && expandedSize == SettingsKey.defaultExpandedSize
@@ -435,6 +436,12 @@ private struct OverlaySettingsTab: View {
                 if background.wrappedValue == .blur {
                     SliderRow("흐림 정도", value: $blurAmount, in: 0.1...1, step: 0.05, scale: 100, unit: "%")
                 }
+            }
+
+            Section("데스크탑") {
+                Toggle("위쪽에 데스크탑 보기", isOn: $showDesktops)
+                    .onChange(of: showDesktops) { _, on in if on { Wallpaper.refresh() } }
+                    .help("미션 컨트롤처럼 화면 위쪽에 데스크탑을 보여 줍니다. 클릭하면 그 데스크탑으로 이동합니다.")
             }
 
             Section("그룹") {

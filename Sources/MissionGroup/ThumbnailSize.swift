@@ -16,7 +16,7 @@ enum ThumbnailSize {
         var out: [CGWindowID: CGFloat] = [:]
         for d in displays {
             let groups = items.onDisplay(d.id, among: displays).groupedByApp()
-            let cells = MissionLayout.rects(for: groups, origin: d.bounds.origin, in: d.bounds.size)
+            let cells = MissionLayout.rects(for: groups, origin: d.bounds.origin, in: d.gridSize)
             for (g, cell) in zip(groups, cells) {
                 let side = max(160, ceil(min(firstLimit, max(cell.width, cell.height) * d.scale) * quality))
                 for w in g.windows { out[w.id] = side }
@@ -31,10 +31,10 @@ enum ThumbnailSize {
         var out: [CGWindowID: CGFloat] = [:]
         for d in displays {
             let groups = items.onDisplay(d.id, among: displays).groupedByApp()
-            let cells = MissionLayout.rects(for: groups, origin: d.bounds.origin, in: d.bounds.size)
+            let cells = MissionLayout.rects(for: groups, origin: d.bounds.origin, in: d.gridSize)
             for (g, cell) in zip(groups, cells) {
                 let expanded = g.windows.count > 1
-                    ? ExposeLayout.expandedThumbs(for: g, around: cell, bounds: d.bounds.size, fraction: expandedSize).rects : []
+                    ? ExposeLayout.expandedThumbs(for: g, around: cell, bounds: d.gridSize, fraction: expandedSize).rects : []
                 for (k, w) in g.windows.enumerated() {
                     var rects = [MissionLayout.fit(w.frame.size, in: cell, labelH: 0)]
                     if k < expanded.count { rects.append(expanded[k]) }

@@ -39,7 +39,7 @@ struct TileSlot: Identifiable {
     let item: WindowItem
     let groupID: String
     /// 썸네일이 그려지는 영역 그대로 (라벨은 이 영역 아래에 따로 그린다)
-    let rect: CGRect
+    var rect: CGRect
     var z: Double
     var opacity: Double
     let depth: Int            // 접힌 묶음에서 뒤로 몇 번째 카드인지 (0 = 맨 앞)
@@ -159,7 +159,8 @@ struct ExposeLayout {
     /// 검색 중(`matches`가 있을 때)에는 맞는 창만 하나씩 따로 늘어놓는다. 묶어 두면 뒤에 쌓인 창을 키보드로 고를 수 없다
     /// (스페이스가 글자로 쓰이므로). 맞지 않는 창도 투명한 채 원래 자리에 남겨 두어, 닫을 때 제자리로 돌아가며 나타난다.
     init(items: [WindowItem], matches: Set<CGWindowID>?, origin: CGPoint, bounds: CGSize, expanded: String?,
-         expandedSize: CGFloat = SettingsKey.defaultExpandedSize) {
+         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, top: CGFloat = 0) {
+        defer { shiftDown(top) }
         guard let matches else {
             self.init(groups: items.groupedByApp(), origin: origin, bounds: bounds, expanded: expanded, expandedSize: expandedSize)
             return
@@ -174,6 +175,14 @@ struct ExposeLayout {
             s.z = -1
             return s
         }
+    }
+
+    /// 화면 위쪽의 데스크탑 줄만큼 전체를 내린다 (bounds는 그만큼 뺀 크기로 받는다)
+    private mutating func shiftDown(_ top: CGFloat) {
+        guard top > 0 else { return }
+        for i in slots.indices { slots[i].rect.origin.y += top }
+        cells = cells.mapValues { $0.offsetBy(dx: 0, dy: top) }
+        hotAreas = hotAreas.mapValues { $0.offsetBy(dx: 0, dy: top) }
     }
 
     /// titled: 앱 이름 대신 창 제목을 붙인다
