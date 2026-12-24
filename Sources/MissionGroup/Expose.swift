@@ -446,6 +446,7 @@ struct CountBadge: View {
         Text("창 \(count)개")
             .font(.system(size: 14, weight: .medium))
             .monospacedDigit()
+            .fixedSize()   // 없으면 격자 안에서 앱 이름에 따라 "창…"으로 잘린다
             .foregroundStyle(.white.opacity(0.9))
             .padding(.horizontal, 8)
             .padding(.vertical, 1)
