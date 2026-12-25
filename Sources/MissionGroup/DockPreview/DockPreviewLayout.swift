@@ -116,6 +116,15 @@ struct DockPreviewLayout {
         return left < right ? .left : .right
     }
 
+    /// Dock이 붙은 가장자리와 아이콘 사이의 간격. 자동 숨김 Dock이 올라오는 동안 점점 커진다.
+    static func edgeGap(icon: CGRect, edge: DockEdge, screen b: CGRect) -> CGFloat {
+        switch edge {
+        case .bottom: b.maxY - icon.maxY
+        case .left: icon.minX - b.minX
+        case .right: b.maxX - icon.maxX
+        }
+    }
+
     /// 아이콘 안쪽에 놓은 패널 위치. 화면 밖으로는 나가지 않게 한다.
     static func panelFrame(size: CGSize, icon: CGRect, edge: DockEdge, screen b: CGRect) -> CGRect {
         var o: CGPoint

@@ -9,7 +9,7 @@ struct DockHover: Equatable {
     /// Dock이 실행 중으로 표시하는지 (아이콘 아래 점)
     let isRunning: Bool
     /// 전역 CG 좌표 (주 디스플레이 좌상단 원점)
-    let iconFrame: CGRect
+    var iconFrame: CGRect
 }
 
 /// Dock의 손쉬운 사용 정보에서 "선택된 항목" 변화를 받아 어떤 앱 아이콘에 마우스가 있는지 알려 준다.
