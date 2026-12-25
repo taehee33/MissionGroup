@@ -77,6 +77,9 @@ enum SettingsKey {
     static let defaultBlurAmount = 0.8       // 뒤 화면 윤곽은 남기고 썸네일은 또렷하게
     static let defaultExpandedSize = 0.55    // 펼친 그룹: 화면 절반 남짓 (너무 크지도 작지도 않게)
     static let defaultDockPreviewDelayMs = 150.0
+    static let dockPreviewSpeeds: [(name: String, ms: Double)] = [
+        ("즉시", 0), ("빠르게", 50), ("보통", defaultDockPreviewDelayMs), ("느리게", 400),
+    ]
     static let defaultDockPreviewSize = 130.0
     static let defaultDockPreviewWidth = 260.0
     static let defaultDockPreviewPanelWidth = 0.9

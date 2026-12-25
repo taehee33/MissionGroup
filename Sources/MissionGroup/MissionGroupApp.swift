@@ -519,8 +519,15 @@ private struct DockPreviewSettingsTab: View {
                 Section("표시") {
                     Toggle("미리보기에 마우스가 있는 동안 Dock 유지", isOn: $keepDock)
                         .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 미리보기가 닫히면 되돌립니다.")
+                }
+                Section("나타나는 속도") {
+                    Picker("속도", selection: $delayMs) {
+                        ForEach(SettingsKey.dockPreviewSpeeds, id: \.ms) { Text($0.name).tag($0.ms) }
+                    }
+                    .pickerStyle(.segmented)
                     SliderRow("대기 시간", value: $delayMs, in: 0...1000, step: 50, unit: "ms")
-                        .help("아이콘 위에 마우스를 이만큼 올려 두면 나타납니다. 늘리면 지나가기만 할 때 뜨지 않습니다.")
+                        .help("아이콘 위에 마우스를 이만큼 올려 두면 나타납니다. 0~1000 사이의 값을 직접 입력할 수도 있습니다.")
+                    Note("즉시는 기다리지 않고 바로 띄웁니다. 아이콘을 지나가기만 해도 뜨는 것이 거슬리면 늦춰 주세요.")
                 }
                 Section("크기") {
                     SliderRow("썸네일 높이", value: $size, in: 80...400, step: 10, unit: "pt")
