@@ -89,6 +89,7 @@ final class OverlayModel: ObservableObject {
     /// 닫기 시작. 이후의 입력은 모두 무시하고, 움직임이 끊기지 않게 새 캡처도 시작하지 않는다.
     func beginClosing() {
         closing = true
+        if drag != nil { drag = nil; order?.save() }
         queue = []
         hoverTask?.cancel()
         sharpenTask?.cancel()
@@ -164,6 +165,8 @@ final class OverlayModel: ObservableObject {
         queue = []
         focusedID = nil
         expanded = nil
+        order = WindowOrder.load()
+        drag = nil
         query = ""
         matches = nil
         focusFromKeyboard = false
@@ -177,7 +180,48 @@ final class OverlayModel: ObservableObject {
     func layout(on display: DisplayArea) -> ExposeLayout {
         ExposeLayout(items: items.onDisplay(display.id, among: displays), matches: matches.map(Set.init),
                      origin: display.bounds.origin, bounds: display.gridSize,
-                     expanded: expanded?.display == display.id ? expanded?.id : nil, expandedSize: expandedSize, top: display.strip)
+                     expanded: expanded?.display == display.id ? expanded?.id : nil, expandedSize: expandedSize, top: display.strip,
+                     order: order)
+    }
+
+    // MARK: 끌어서 순서 바꾸기
+
+    /// 앱 안의 고정 순서 (nil = 최근에 쓴 순서)
+    @Published private var order: WindowOrder?
+    @Published private(set) var drag: WindowDrag?
+
+    /// 펼친 그룹 안의 창만, 순서 고정이 켜져 있을 때 옮길 수 있다
+    func dragged(from start: CGPoint, to p: CGPoint, on display: DisplayArea) {
+        guard order != nil, !opening, !closing, !editingDesktops else { return }
+        let layout = layout(on: display)
+        guard let group = layout.expandedID else { return }
+        if drag == nil {
+            guard let slot = layout.topSlot(at: start), slot.groupID == group else { return }
+            hoverTask?.cancel()
+            drag = WindowDrag(id: slot.id, rect: slot.rect, at: start)
+            focus(slot.id)
+        }
+        guard var d = drag else { return }
+        d.point = p
+        let hit = layout.slots.first { $0.groupID == group && $0.id != d.id && $0.hitRect.contains(p) }?.id
+        let target = d.target(over: hit)
+        drag = d
+        if let target {
+            withAnimation(Self.spring) {
+                order?.move(d.id, to: target, in: layout.slots.filter { $0.groupID == group }.map(\.item))
+            }
+        }
+    }
+
+    func dropped(from start: CGPoint, at p: CGPoint, on display: DisplayArea) {
+        guard drag != nil else {
+            // 옮길 수 없는 창을 살짝 끌며 누른 것은, 같은 창 위에서 뗐으면 클릭으로 본다
+            let layout = layout(on: display)
+            if layout.topSlot(at: start)?.id == layout.topSlot(at: p)?.id { receive(.tap(p, display.id)) }
+            return
+        }
+        withAnimation(Self.spring) { drag = nil }
+        order?.save()
     }
 
     func receive(_ input: OverlayInput) {
@@ -341,7 +385,7 @@ final class OverlayModel: ObservableObject {
     /// 마우스가 이 화면의 p로 움직임 (nil = 화면을 벗어남)
     func hover(at p: CGPoint?, on display: DisplayArea) {
         // 날아가는 도중 마우스 밑의 그룹이 펼쳐지면 배치가 바뀌며 깜빡이므로 도착한 뒤에만
-        guard !opening, !closing else { return }
+        guard !opening, !closing, drag == nil else { return }
         if let a = keyAnchor {
             let m = mouseLocation()
             guard hypot(m.x - a.x, m.y - a.y) > 2 else { return }
@@ -1000,6 +1044,7 @@ struct OverlayView: View {
     let displayBounds: CGRect
     let isPrimary: Bool
     @AppStorage(SettingsKey.showWallpaper) private var showWallpaper = true
+    @AppStorage(SettingsKey.markRecent) private var markRecent = true
     @AppStorage(SettingsKey.blurBackground) private var blur = true
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
 
@@ -1048,8 +1093,12 @@ struct OverlayView: View {
                 } else if let display {
                     ExposeView(layout: model.layout(on: display), bounds: display.bounds,
                                settled: model.settled, focusedID: model.focusedID, selectedID: model.selectedID,
+                               recentID: markRecent ? all.mostRecentID : nil,
                                onHover: { model.hover(at: $0, on: display) },
-                               onTap: { model.receive(.tap($0, displayID)) })
+                               onTap: { model.receive(.tap($0, displayID)) },
+                               drag: model.drag,
+                               onDrag: { model.dragged(from: $0, to: $1, on: display) },
+                               onDrop: { model.dropped(from: $0, at: $1, on: display) })
                         .id(model.generation)   // 새로 열 때 펼침/호버 상태 초기화
                         .onAppear {
                             // 이 시점엔 타일이 실제 창 자리로 렌더 트리에 들어가 있음 → 다음 런루프에서 출발하면 거기서부터 움직인다

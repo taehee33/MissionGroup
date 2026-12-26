@@ -12,6 +12,17 @@ struct WindowItem: Identifiable {
     let appIcon: NSImage?      // 렌더링마다 조회하지 않도록 목록 만들 때 한 번만
     var image: CGImage?
     var isMinimized = false
+    /// 같은 앱의 창끼리 묶는 이름
+    var groupKey: String { bundleID.isEmpty ? "pid:\(pid)" : bundleID }
+}
+
+extension Array where Element == WindowItem {
+    /// 가장 최근에 쓴 창. macOS는 쓴 창을 맨 앞으로 올리므로 가장 앞에 있는 창이 곧 최근에 쓴 창이다.
+    /// 최소화된 창은 언제 썼는지 알 수 없어 뺀다. 창이 하나뿐이면 가릴 것이 없으므로 nil.
+    var mostRecentID: CGWindowID? {
+        guard count > 1 else { return nil }
+        return filter { !$0.isMinimized }.min { $0.zIndex < $1.zIndex }?.id
+    }
 }
 
 enum WindowCatalog {

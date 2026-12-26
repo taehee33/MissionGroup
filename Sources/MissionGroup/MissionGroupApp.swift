@@ -286,6 +286,7 @@ private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
     @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
     @AppStorage(SettingsKey.showDockIcon) private var showDockIcon = false
+    @AppStorage(SettingsKey.fixedOrder) private var fixedOrder = false
     @ObservedObject private var hotKeyStatus = HotKeyStatus.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
@@ -323,6 +324,22 @@ private struct GeneralSettingsTab: View {
                     ConflictNote("시스템 Mission Control 제스처가 같은 손가락 수면 둘 다 실행됩니다.",
                                  button: "트랙패드 설정",
                                  url: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+                }
+            }
+
+            Section("앱 안의 창 순서") {
+                Picker("순서", selection: $fixedOrder) {
+                    Text("최근에 쓴 순").tag(false)
+                    Text("고정").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if fixedOrder {
+                    HStack(alignment: .firstTextBaseline) {
+                        Note("펼친 그룹과 Dock 미리보기에서 창을 끌어 자리를 바꿀 수 있습니다. 처음에는 만든 순서이고, 창을 닫거나 앱을 다시 켜면 그 창의 자리는 잊습니다.")
+                        Spacer()
+                        Button("순서 초기화") { UserDefaults.standard.removeObject(forKey: SettingsKey.savedOrder) }
+                            .controlSize(.small)
+                    }
                 }
             }
 
@@ -390,6 +407,7 @@ private struct OverlaySettingsTab: View {
     @AppStorage(SettingsKey.blurBackground) private var blurBackground = true
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
     @AppStorage(SettingsKey.showDesktops) private var showDesktops = false
+    @AppStorage(SettingsKey.markRecent) private var markRecent = true
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
     @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
@@ -399,7 +417,7 @@ private struct OverlaySettingsTab: View {
 
     /// 이 탭이 바꾸는 키. "기본값으로 되돌리기"가 지운다 (registerDefaults 값으로 돌아감).
     private static let keys = [
-        SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount, SettingsKey.showDesktops,
+        SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount, SettingsKey.showDesktops, SettingsKey.markRecent,
         SettingsKey.hoverDelayMs, SettingsKey.expandedSize, SettingsKey.windowMotion,
         SettingsKey.fadeMs, SettingsKey.thumbnailQuality, SettingsKey.thumbnailCache,
     ]
@@ -415,7 +433,7 @@ private struct OverlaySettingsTab: View {
     }
 
     private var isDefault: Bool {
-        showWallpaper && blurBackground && !showDesktops
+        showWallpaper && blurBackground && !showDesktops && markRecent
             && blurAmount == SettingsKey.defaultBlurAmount
             && hoverDelayMs == SettingsKey.defaultHoverDelayMs
             && expandedSize == SettingsKey.defaultExpandedSize
@@ -442,6 +460,11 @@ private struct OverlaySettingsTab: View {
                 Toggle("위쪽에 데스크탑 보기", isOn: $showDesktops)
                     .onChange(of: showDesktops) { _, on in if on { Wallpaper.refresh() } }
                     .help("미션 컨트롤처럼 화면 위쪽에 데스크탑을 보여 줍니다. 클릭하면 그 데스크탑으로 이동합니다.")
+            }
+
+            Section("표시") {
+                Toggle("최근에 쓴 창 표시", isOn: $markRecent)
+                    .help("창 보기를 열기 직전에 쓰던 창에 주황 테두리와 '최근' 표시를 붙입니다. 그룹 뒤에 가려진 창이면 그룹 맨 앞에 표시합니다.")
             }
 
             Section("그룹") {
@@ -493,6 +516,7 @@ private struct OverlaySettingsTab: View {
 private struct DockPreviewSettingsTab: View {
     @AppStorage(SettingsKey.dockPreviewEnabled) private var enabled = false
     @AppStorage(SettingsKey.dockPreviewKeepDock) private var keepDock = true
+    @AppStorage(SettingsKey.dockPreviewMarkRecent) private var markRecent = true
     @AppStorage(SettingsKey.dockPreviewDelayMs) private var delayMs = SettingsKey.defaultDockPreviewDelayMs
     @AppStorage(SettingsKey.dockPreviewSize) private var size = SettingsKey.defaultDockPreviewSize
 
@@ -501,7 +525,7 @@ private struct DockPreviewSettingsTab: View {
     @AppStorage(SettingsKey.dockPreviewPanelHeight) private var panelHeight = SettingsKey.defaultDockPreviewPanelHeight
 
     private var isDefault: Bool {
-        keepDock && delayMs == SettingsKey.defaultDockPreviewDelayMs
+        keepDock && markRecent && delayMs == SettingsKey.defaultDockPreviewDelayMs
             && size == SettingsKey.defaultDockPreviewSize && width == SettingsKey.defaultDockPreviewWidth
             && panelWidth == SettingsKey.defaultDockPreviewPanelWidth && panelHeight == SettingsKey.defaultDockPreviewPanelHeight
     }
@@ -517,6 +541,8 @@ private struct DockPreviewSettingsTab: View {
             }
             if enabled {
                 Section("표시") {
+                    Toggle("최근에 쓴 창 표시", isOn: $markRecent)
+                        .help("그 앱에서 가장 최근에 쓴 창에 주황 테두리와 '최근' 표시를 붙입니다. 창이 2개 이상일 때만 나옵니다.")
                     Toggle("미리보기에 마우스가 있는 동안 Dock 유지", isOn: $keepDock)
                         .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 미리보기가 닫히면 되돌립니다.")
                 }
@@ -549,6 +575,7 @@ private struct DockPreviewSettingsTab: View {
                             panelWidth = SettingsKey.defaultDockPreviewPanelWidth
                             panelHeight = SettingsKey.defaultDockPreviewPanelHeight
                             keepDock = true
+                            markRecent = true
                         }
                         .disabled(isDefault)
                     }

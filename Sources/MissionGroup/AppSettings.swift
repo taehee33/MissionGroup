@@ -57,6 +57,7 @@ enum SettingsKey {
     static let windowMotion = "overlay.windowMotion"
     static let showWallpaper = "overlay.showWallpaper"
     static let showDesktops = "overlay.showDesktops"
+    static let markRecent = "overlay.markRecent"
     static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
     static let dockPreviewEnabled = "dockPreview.enabled"
     static let dockPreviewDelayMs = "dockPreview.delayMs"
@@ -65,7 +66,10 @@ enum SettingsKey {
     static let dockPreviewPanelWidth = "dockPreview.panelWidth"    // 화면 대비 0.3 ~ 0.95
     static let dockPreviewPanelHeight = "dockPreview.panelHeight"  // 화면 대비 0.2 ~ 0.75
     static let dockPreviewKeepDock = "dockPreview.keepDock"
+    static let dockPreviewMarkRecent = "dockPreview.markRecent"
     static let dockPreviewRestoreAutoHide = "dockPreview.restoreAutoHide"  // 내부용: 자동 숨김을 되돌려야 함
+    static let fixedOrder = "windows.fixedOrder"            // 앱 안의 창 순서 고정
+    static let savedOrder = "windows.savedOrder"            // 내부용: 끌어서 정한 순서
     static let showDockIcon = "app.showDockIcon"
     static let autoCheckUpdates = "update.autoCheck"
     static let lastUpdateCheck = "update.lastCheck"         // Date
@@ -92,11 +96,13 @@ enum SettingsKey {
         UserDefaults.standard.register(defaults: [
             dockPreviewEnabled: false,
             dockPreviewKeepDock: true,
+            dockPreviewMarkRecent: true,
             dockPreviewDelayMs: defaultDockPreviewDelayMs,
             dockPreviewSize: defaultDockPreviewSize,
             dockPreviewWidth: defaultDockPreviewWidth,
             dockPreviewPanelWidth: defaultDockPreviewPanelWidth,
             dockPreviewPanelHeight: defaultDockPreviewPanelHeight,
+            fixedOrder: false,
             showDockIcon: false,
             autoCheckUpdates: true,
             hotkeyEnabled: true,
@@ -116,6 +122,7 @@ enum SettingsKey {
             windowMotion: true,
             showWallpaper: true,
             showDesktops: false,
+            markRecent: true,
             expandedSize: defaultExpandedSize,
         ])
     }

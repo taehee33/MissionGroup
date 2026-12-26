@@ -23,6 +23,8 @@ final class DockPreviewController {
     private var shown: (bundleID: String, keepZone: CGRect)?
     /// 안내 패널을 클릭하면 열 앱
     private var openURL: URL?
+    /// 앱 안의 고정 순서 (nil = 최근에 쓴 순서)
+    private var order: WindowOrder?
     /// 방금 Dock에서 클릭한 앱. 클릭 직후 같은 아이콘의 알림으로 다시 뜨지 않게 한다.
     private var clicked: (bundleID: String, at: Date)?
     private var lastHover: String?
@@ -44,7 +46,8 @@ final class DockPreviewController {
         let v = DockPreviewHostingView(rootView: DockPreviewView(model: model))
         v.sizingOptions = []
         v.onMove = { [weak self] in self?.panelMouseMoved($0) }
-        v.onClick = { [weak self] in self?.panelClicked($0) }
+        v.onClick = { [weak self] in self?.panelReleased($0) }
+        v.onDrag = { [weak self] in self?.panelDragged(from: $0, to: $1) }
         return v
     }()
 
@@ -232,6 +235,8 @@ final class DockPreviewController {
         var items = WindowCatalog.quickList().filter { $0.bundleID == hover.bundleID }
         // 최소화된 창은 보이는 창 뒤에
         items += minimized.filter { m in !items.contains { $0.id == m.id } }
+        order = WindowOrder.load()
+        items = order?.arrange(items) ?? items
         let icon = hover.iconFrame
         guard let screen = Self.screen(of: icon) else { hide("화면 없음"); return }
         guard !items.isEmpty else { showMessage(hover, screen: screen); return }
@@ -271,7 +276,7 @@ final class DockPreviewController {
         if UserDefaults.standard.bool(forKey: SettingsKey.thumbnailCache) {
             for i in new.indices where new[i].image == nil { new[i].image = cache[new[i].id] }
         }
-        let items = model.items + new
+        let items = order?.arrange(model.items + new) ?? model.items + new
         place(items, screen: screen, bundleID: bundleID)
         capture(items, screen: screen, bundleID: bundleID, shareable: nil)
     }
@@ -398,7 +403,7 @@ final class DockPreviewController {
             guard let sc = ready, let self,
                   !Task.isCancelled, self.shown?.bundleID == bundleID else { return }
             // ScreenCaptureKit이 보이지 않는 창으로 판단한 것은 뺀다
-            let kept = items.filter { $0.isMinimized || sc[$0.id]?.isOnScreen == true || $0.pid == myPID }
+            let kept = self.model.items.filter { $0.isMinimized || sc[$0.id]?.isOnScreen == true || $0.pid == myPID }
             if kept.isEmpty { self.hide("캡처할 창 없음"); return }
             if kept.count != items.count { self.place(kept, screen: screen, bundleID: bundleID) }
 
@@ -439,6 +444,7 @@ final class DockPreviewController {
         guard shown != nil else { return }
         shown = nil
         panel.orderOut(nil)
+        if model.drag != nil { model.drag = nil; order?.save() }
         model.items = []
         model.hovered = nil
         model.message = nil
@@ -456,7 +462,7 @@ final class DockPreviewController {
 
     /// 아이콘에서 패널로 옮기다 잠깐 벗어나는 것은 봐준다
     private func scheduleHide() {
-        guard hideTask == nil else { return }
+        guard hideTask == nil, model.drag == nil else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, let self else { return }
@@ -512,7 +518,7 @@ final class DockPreviewController {
     }
 
     private func panelMouseMoved(_ p: CGPoint?) {
-        guard shown != nil else { return }
+        guard shown != nil, model.drag == nil else { return }
         guard let p else { model.hovered = nil; model.messageHovered = false; scheduleHide(); return }
         hideTask?.cancel()
         hideTask = nil
@@ -523,6 +529,33 @@ final class DockPreviewController {
         if model.message != nil, !model.messageHovered { model.messageHovered = true }
         let id = model.layout.index(at: p).flatMap { model.items.indices.contains($0) ? model.items[$0].id : nil }
         if model.hovered != id { model.hovered = id }
+    }
+
+    /// 순서 고정이 켜져 있으면 썸네일을 끌어 자리를 바꾼다
+    private func panelDragged(from start: CGPoint, to p: CGPoint) {
+        guard shown != nil, order != nil, model.message == nil, model.items.count > 1 else { return }
+        if model.drag == nil {
+            guard let i = model.layout.index(at: start), model.items.indices.contains(i) else { return }
+            model.drag = WindowDrag(id: model.items[i].id, rect: model.layout.tiles[i], at: start)
+            model.hovered = model.items[i].id
+        }
+        guard var d = model.drag, let bundleID = shown?.bundleID, let screen = Self.screen(of: shownIcon) else { return }
+        d.point = p
+        let hit = zip(model.items, model.layout.tiles).first { $0.0.id != d.id && DockPreviewLayout.hitArea($0.1).contains(p) }?.0.id
+        let target = d.target(over: hit)
+        model.drag = d
+        if let target {
+            order?.move(d.id, to: target, in: model.items)
+            let items = order?.arrange(model.items) ?? model.items
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { place(items, screen: screen, bundleID: bundleID) }
+        }
+    }
+
+    private func panelReleased(_ p: CGPoint) {
+        guard model.drag != nil else { panelClicked(p); return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.drag = nil }
+        order?.save()
+        panelMouseMoved(hosting.bounds.contains(p) ? p : nil)
     }
 
     private func panelClicked(_ p: CGPoint) {
