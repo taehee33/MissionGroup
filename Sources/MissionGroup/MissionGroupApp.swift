@@ -289,6 +289,10 @@ private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.fixedOrder) private var fixedOrder = true
     @ObservedObject private var hotKeyStatus = HotKeyStatus.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// 켜 둔 쓸기와 겹치는 시스템 제스처 이름
+    @State private var swipeConflicts: [String] = []
+
+    private func refreshConflicts() { swipeConflicts = SystemSwipeConflict.names(fingers: gestureFingers == 3 ? 3 : 4) }
 
     var body: some View {
         Form {
@@ -321,9 +325,11 @@ private struct GeneralSettingsTab: View {
                         Text("네 손가락").tag(4)
                     }
                     .pickerStyle(.segmented)
-                    ConflictNote("시스템 Mission Control 제스처가 같은 손가락 수면 둘 다 실행됩니다.",
-                                 button: "트랙패드 설정",
-                                 url: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+                    if !swipeConflicts.isEmpty {
+                        ConflictNote("시스템 제스처와 겹쳐 함께 실행됩니다: \(swipeConflicts.joined(separator: ", ")). 시스템 쪽을 끄거나 손가락 수를 바꿔 주세요.",
+                                     button: "트랙패드 설정",
+                                     url: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+                    }
                 }
             }
 
@@ -366,6 +372,9 @@ private struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear(perform: refreshConflicts)
+        .onChange(of: gestureFingers) { refreshConflicts() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshConflicts() }
     }
 }
 
