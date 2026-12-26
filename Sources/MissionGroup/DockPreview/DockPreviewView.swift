@@ -11,12 +11,16 @@ final class DockPreviewModel: ObservableObject {
     @Published var items: [WindowItem] = []
     @Published var layout = DockPreviewLayout.message()
     @Published var hovered: CGWindowID?
+    /// 끌어서 옮기는 중인 창
+    @Published var drag: WindowDrag?
 }
 
 struct DockPreviewView: View {
     @ObservedObject var model: DockPreviewModel
+    @AppStorage(SettingsKey.dockPreviewMarkRecent) private var markRecent = true
 
     var body: some View {
+        let recentID = markRecent ? model.items.mostRecentID : nil
         ZStack(alignment: .topLeading) {
             HStack(spacing: 6) {
                 if let icon = model.appIcon {
@@ -39,7 +43,8 @@ struct DockPreviewView: View {
             }
 
             ForEach(Array(zip(model.items, model.layout.tiles)), id: \.0.id) { item, rect in
-                tile(item, rect)
+                tile(item, model.drag.map { $0.id == item.id ? $0.moved(rect) : rect } ?? rect, recent: item.id == recentID)
+                    .zIndex(model.drag?.id == item.id ? 1 : 0)
             }
         }
         .frame(width: model.layout.size.width, height: model.layout.size.height, alignment: .topLeading)
@@ -48,7 +53,7 @@ struct DockPreviewView: View {
             model.messageHovered ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: model.messageHovered ? 2 : 1))
     }
 
-    private func tile(_ item: WindowItem, _ rect: CGRect) -> some View {
+    private func tile(_ item: WindowItem, _ rect: CGRect, recent: Bool) -> some View {
         let on = item.id == model.hovered
         let title = item.title.isEmpty ? item.appName : item.title
         let image = item.image == nil ? rect.size : DockPreviewLayout.imageSize(window: item.frame.size, tile: rect.size)
@@ -58,6 +63,7 @@ struct DockPreviewView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .opacity(item.isMinimized && !on ? 0.6 : 1)
                 .overlay(alignment: .topLeading) { if item.isMinimized { minimizedBadge } }
+                .overlay { if recent { RecentMark(cornerRadius: 6, ring: !on, fontSize: 10) } }
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: on ? 3 : 0))
                 .frame(width: rect.width, height: rect.height)
             Text(title)
@@ -68,7 +74,7 @@ struct DockPreviewView: View {
         }
         .offset(x: rect.minX, y: rect.minY)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.isMinimized ? "\(title), 최소화됨" : title)
+        .accessibilityLabel(item.isMinimized ? "\(title), 최소화됨" : recent ? "\(title), 최근에 쓴 창" : title)
         .accessibilityAddTraits(.isButton)
     }
 
@@ -101,6 +107,10 @@ struct DockPreviewView: View {
 final class DockPreviewHostingView: NSHostingView<DockPreviewView> {
     var onMove: (CGPoint?) -> Void = { _ in }
     var onClick: (CGPoint) -> Void = { _ in }
+    /// (누른 곳, 지금 위치)
+    var onDrag: (CGPoint, CGPoint) -> Void = { _, _ in }
+    private var pressed: CGPoint?
+    private var dragging = false
     private var area: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -123,6 +133,16 @@ final class DockPreviewHostingView: NSHostingView<DockPreviewView> {
     override func mouseEntered(with event: NSEvent) { onMove(location(event)) }
     override func mouseMoved(with event: NSEvent) { onMove(location(event)) }
     override func mouseExited(with event: NSEvent) { onMove(nil) }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) { onClick(location(event)) }
+    override func mouseDown(with event: NSEvent) { pressed = location(event) }
+    override func mouseDragged(with event: NSEvent) {
+        let p = location(event)
+        guard let pressed, hypot(p.x - pressed.x, p.y - pressed.y) >= 6 || dragging else { return }
+        dragging = true
+        onDrag(pressed, p)
+    }
+    override func mouseUp(with event: NSEvent) {
+        pressed = nil
+        dragging = false
+        onClick(location(event))
+    }
 }

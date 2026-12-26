@@ -6,7 +6,7 @@
 #   BUILD_NUMBER   CFBundleVersion (기본: git 커밋 수)
 #   BUNDLE_ID      번들 ID (기본 io.github.taehee33.MissionGroup)
 #   UNIVERSAL=1    arm64 + x86_64 유니버설 바이너리로 빌드
-#   SIGN_IDENTITY  서명 인증서 (기본: Apple Development 인증서, 없으면 ad-hoc)
+#   SIGN_IDENTITY  서명 인증서 (기본: Developer ID Application → Apple Development → ad-hoc 순으로 있는 것)
 #   HARDENED=1     Hardened Runtime + 타임스탬프로 서명 (공증용, release.sh가 사용)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -67,9 +67,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Apple Development 인증서가 있으면 그걸로 서명 → 재빌드해도 화면 기록/손쉬운 사용 권한 유지.
-# 없으면 ad-hoc 서명(재빌드마다 권한을 다시 허용해야 함).
-IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
+# 배포판과 같은 Developer ID로 먼저 서명한다. macOS는 서명이 다르면 다른 앱으로 보아, 설치된 앱에 준
+# 화면 기록/손쉬운 사용 권한이 적용되지 않고 권한 안내가 다시 뜬다.
+# 없으면 Apple Development(재빌드해도 권한 유지), 그것도 없으면 ad-hoc(재빌드마다 권한을 다시 허용해야 함).
+IDENTITIES="$(security find-identity -v -p codesigning)"
+IDENTITY="${SIGN_IDENTITY:-$(awk '/"Developer ID Application/ && !d {d=$2} /"Apple Development/ && !a {a=$2} END {print d ? d : a}' <<<"$IDENTITIES")}"
 SIGN_FLAGS=(--force --sign "${IDENTITY:--}")
 [[ "${HARDENED:-0}" == 1 ]] && SIGN_FLAGS+=(--options runtime --timestamp)
 codesign "${SIGN_FLAGS[@]}" "$APP"

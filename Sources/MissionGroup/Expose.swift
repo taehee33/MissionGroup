@@ -14,7 +14,7 @@ extension Array where Element == WindowItem {
         var order: [String] = []
         var dict: [String: [WindowItem]] = [:]
         for w in self {
-            let key = w.bundleID.isEmpty ? "pid:\(w.pid)" : w.bundleID
+            let key = w.groupKey
             if dict[key] == nil { order.append(key) }
             dict[key, default: []].append(w)
         }
@@ -159,10 +159,11 @@ struct ExposeLayout {
     /// 검색 중(`matches`가 있을 때)에는 맞는 창만 하나씩 따로 늘어놓는다. 묶어 두면 뒤에 쌓인 창을 키보드로 고를 수 없다
     /// (스페이스가 글자로 쓰이므로). 맞지 않는 창도 투명한 채 원래 자리에 남겨 두어, 닫을 때 제자리로 돌아가며 나타난다.
     init(items: [WindowItem], matches: Set<CGWindowID>?, origin: CGPoint, bounds: CGSize, expanded: String?,
-         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, top: CGFloat = 0) {
+         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, top: CGFloat = 0, order: WindowOrder? = nil) {
         defer { shiftDown(top) }
         guard let matches else {
-            self.init(groups: items.groupedByApp(), origin: origin, bounds: bounds, expanded: expanded, expandedSize: expandedSize)
+            self.init(groups: items.groupedByApp(), origin: origin, bounds: bounds, expanded: expanded, expandedSize: expandedSize,
+                      order: order)
             return
         }
         let found = items.filter { matches.contains($0.id) }
@@ -186,8 +187,10 @@ struct ExposeLayout {
     }
 
     /// titled: 앱 이름 대신 창 제목을 붙인다
+    /// order: 펼친 묶음 안의 고정 순서. 접힌 더미의 맨 앞은 언제나 최근에 쓴 창이다.
     init(groups: [AppGroup], origin: CGPoint, bounds: CGSize, expanded: String?,
-         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, titled: Bool = false) {
+         expandedSize: CGFloat = SettingsKey.defaultExpandedSize, titled: Bool = false,
+         order: WindowOrder? = nil) {
         let cellRects = MissionLayout.rects(for: groups, origin: origin, in: bounds)
         let expandedValid = groups.contains { $0.id == expanded && $0.windows.count > 1 }
         expandedID = expandedValid ? expanded : nil
@@ -203,9 +206,11 @@ struct ExposeLayout {
 
             if expandedValid && g.id == expanded {
                 // 펼친 상태: 묶음 주변에 미니 격자
-                let (thumbs, region) = Self.expandedThumbs(for: g, around: cell, bounds: bounds, fraction: expandedSize)
+                let windows = order?.arrange(g.windows) ?? g.windows
+                let shown = AppGroup(id: g.id, appName: g.appName, windows: windows)
+                let (thumbs, region) = Self.expandedThumbs(for: shown, around: cell, bounds: bounds, fraction: expandedSize)
                 hotAreas[g.id] = region.union(area).insetBy(dx: -24, dy: -24)
-                for (k, w) in g.windows.enumerated() {
+                for (k, w) in windows.enumerated() {
                     slots.append(TileSlot(
                         item: w, groupID: g.id,
                         rect: thumbs[k],
@@ -275,6 +280,15 @@ struct ExposeLayout {
         cells.first { multi.contains($0.key) && $0.value.contains(p) }?.key
     }
 
+    /// 앱마다 그 안에서 가장 최근에 쓴 창에 "최근" 표시를 붙인다: 펼친 묶음에서 하나, 검색 중이면 앱마다 하나.
+    /// 접힌 묶음은 맨 앞이 이미 최근 창이라 붙이지 않는다.
+    /// all: 모든 화면의 창
+    func recentTiles(all: [WindowItem], searching: Bool) -> Set<CGWindowID> {
+        if searching { return Set(Dictionary(grouping: all, by: \.groupKey).values.compactMap(\.mostRecentID)) }
+        guard let expandedID else { return [] }
+        return Set([slots.filter { $0.groupID == expandedID }.map(\.item).mostRecentID].compactMap { $0 })
+    }
+
     func hotArea(_ id: String) -> CGRect? { hotAreas[id] }
 
     func isMulti(_ id: String) -> Bool { multi.contains(id) }
@@ -300,8 +314,15 @@ struct ExposeView: View {
     /// 마우스나 키보드로 가리키고 있는 창
     let focusedID: CGWindowID?
     let selectedID: CGWindowID?
+    /// "최근" 표시를 붙일 타일
+    var recentTiles: Set<CGWindowID> = []
     let onHover: (CGPoint?) -> Void
     let onTap: (CGPoint) -> Void
+    /// 끌어서 옮기는 중인 창
+    var drag: WindowDrag?
+    /// (누른 곳, 지금 위치). 옮길 수 있는 창이 아니면 아무 일도 하지 않는다.
+    var onDrag: (CGPoint, CGPoint) -> Void = { _, _ in }
+    var onDrop: (CGPoint, CGPoint) -> Void = { _, _ in }
 
     private var origin: CGPoint { bounds.origin }
 
@@ -312,12 +333,12 @@ struct ExposeView: View {
                 let fly = !settled && slot.item.image != nil
                 let m = fly ? Self.motion(slot, origin: origin) : .identity
                 TileView(slot: slot, highlighted: settled && slot.id == focusedID && slot.opacity > 0,
-                         chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
+                         recent: recentTiles.contains(slot.id), chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
                     // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
                     .frame(width: slot.rect.width, height: slot.rect.height)
                     .scaleEffect(m.scale)
                     .offset(m.offset)
-                    .position(x: slot.rect.midX, y: slot.rect.midY)
+                    .position(slot.id == drag?.id ? drag!.center : CGPoint(x: slot.rect.midX, y: slot.rect.midY))
                     .opacity(settled ? slot.opacity : (slot.item.image != nil ? 1 : 0))
                     .zIndex(zIndex(for: slot))
                     .allowsHitTesting(false)
@@ -331,7 +352,10 @@ struct ExposeView: View {
             case .ended: onHover(nil)
             }
         }
-        .gesture(SpatialTapGesture().onEnded { onTap($0.location) })
+        .gesture(DragGesture(minimumDistance: 6)
+            .onChanged { onDrag($0.startLocation, $0.location) }
+            .onEnded { onDrop($0.startLocation, $0.location) }
+            .exclusively(before: SpatialTapGesture().onEnded { onTap($0.location) }))
     }
 
     struct Motion {
@@ -359,6 +383,7 @@ struct ExposeView: View {
     /// 제자리에 있을 땐 실제 창 겹침 순서, 고른 창은 항상 맨 위
     private func zIndex(for slot: TileSlot) -> Double {
         if slot.id == selectedID { return 100_000 }
+        if slot.id == drag?.id { return 90_000 }
         return settled ? slot.z : 50_000 - Double(slot.item.zIndex)
     }
 }
@@ -366,6 +391,8 @@ struct ExposeView: View {
 struct TileView: View {
     let slot: TileSlot
     let highlighted: Bool
+    /// 가장 최근에 쓴 창
+    var recent = false
     /// 라벨·그림자·어둡게 처리 등 격자용 꾸밈 (움직이는 중엔 숨겨서 가볍게)
     var chrome = true
     /// 확대된 상태에서도 실제 창 모서리처럼 보이도록 배율만큼 줄인 반경
@@ -377,6 +404,10 @@ struct TileView: View {
     var body: some View {
         thumbnail
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay {
+                // 움직이는 중에는 실제 창과 똑같이 보여야 하므로 숨긴다
+                if recent { RecentMark(cornerRadius: cornerRadius, ring: !highlighted).opacity(chrome ? 1 : 0) }
+            }
             .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
             .shadow(color: .black.opacity(chrome ? 0.4 : 0), radius: highlighted ? 18 : (chrome ? 10 : 0), y: chrome ? 4 : 0)
             .brightness(chrome && slot.depth > 0 ? -0.15 : 0)
@@ -434,6 +465,32 @@ struct TileView: View {
             RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1))
                 .aspectRatio(slot.item.frame.width / max(slot.item.frame.height, 1), contentMode: .fit)
         }
+    }
+}
+
+/// 가장 최근에 쓴 창 표시: 주황 테두리와 왼쪽 위 "최근".
+/// 가리킨 창의 강조색 테두리와 헷갈리지 않게 색을 달리하고, 색만으로 구분하지 않도록 글자를 함께 쓴다.
+struct RecentMark: View {
+    var cornerRadius: CGFloat
+    /// 가리킨 창이면 강조색 테두리에 자리를 내준다
+    var ring = true
+    var fontSize: CGFloat = 12
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .stroke(Color.orange, lineWidth: ring ? 2.5 : 0)
+            .overlay(alignment: .topLeading) {
+                Text("최근")
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .fixedSize()
+                    .padding(.horizontal, fontSize * 0.6)
+                    .padding(.vertical, fontSize * 0.15)
+                    .background(Capsule().fill(Color.orange))
+                    .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                    .padding(fontSize * 0.5)
+            }
+            .allowsHitTesting(false)
     }
 }
 
