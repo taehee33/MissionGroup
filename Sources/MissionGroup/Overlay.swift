@@ -1091,9 +1091,10 @@ struct OverlayView: View {
                 if all.onDisplay(displayID, among: model.displays).isEmpty {
                     if isPrimary { Text("열린 창이 없습니다").font(.title2).foregroundStyle(.white.opacity(0.8)) }
                 } else if let display {
-                    ExposeView(layout: model.layout(on: display), bounds: display.bounds,
+                    let layout = model.layout(on: display)
+                    ExposeView(layout: layout, bounds: display.bounds,
                                settled: model.settled, focusedID: model.focusedID, selectedID: model.selectedID,
-                               recentID: markRecent ? all.mostRecentID : nil,
+                               recentTiles: markRecent ? layout.recentTiles(all: all, searching: model.matches != nil) : [],
                                onHover: { model.hover(at: $0, on: display) },
                                onTap: { model.receive(.tap($0, displayID)) },
                                drag: model.drag,

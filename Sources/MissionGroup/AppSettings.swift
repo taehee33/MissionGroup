@@ -102,7 +102,7 @@ enum SettingsKey {
             dockPreviewWidth: defaultDockPreviewWidth,
             dockPreviewPanelWidth: defaultDockPreviewPanelWidth,
             dockPreviewPanelHeight: defaultDockPreviewPanelHeight,
-            fixedOrder: false,
+            fixedOrder: true,
             showDockIcon: false,
             autoCheckUpdates: true,
             hotkeyEnabled: true,

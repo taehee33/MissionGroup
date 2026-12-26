@@ -280,10 +280,13 @@ struct ExposeLayout {
         cells.first { multi.contains($0.key) && $0.value.contains(p) }?.key
     }
 
-    /// `id` 창을 표시할 타일. 묶음 뒤에 가려진 창이면 그 묶음의 맨 앞 카드.
-    func visibleTile(for id: CGWindowID) -> CGWindowID? {
-        guard let s = slots.first(where: { $0.id == id }) else { return nil }
-        return s.depth == 0 ? id : slots.first { $0.groupID == s.groupID && $0.depth == 0 }?.id
+    /// 앱마다 그 안에서 가장 최근에 쓴 창에 "최근" 표시를 붙인다: 펼친 묶음에서 하나, 검색 중이면 앱마다 하나.
+    /// 접힌 묶음은 맨 앞이 이미 최근 창이라 붙이지 않는다.
+    /// all: 모든 화면의 창
+    func recentTiles(all: [WindowItem], searching: Bool) -> Set<CGWindowID> {
+        if searching { return Set(Dictionary(grouping: all, by: \.groupKey).values.compactMap(\.mostRecentID)) }
+        guard let expandedID else { return [] }
+        return Set([slots.filter { $0.groupID == expandedID }.map(\.item).mostRecentID].compactMap { $0 })
     }
 
     func hotArea(_ id: String) -> CGRect? { hotAreas[id] }
@@ -311,8 +314,8 @@ struct ExposeView: View {
     /// 마우스나 키보드로 가리키고 있는 창
     let focusedID: CGWindowID?
     let selectedID: CGWindowID?
-    /// "최근" 표시를 붙일 창 (nil = 표시 안 함)
-    var recentID: CGWindowID?
+    /// "최근" 표시를 붙일 타일
+    var recentTiles: Set<CGWindowID> = []
     let onHover: (CGPoint?) -> Void
     let onTap: (CGPoint) -> Void
     /// 끌어서 옮기는 중인 창
@@ -324,14 +327,13 @@ struct ExposeView: View {
     private var origin: CGPoint { bounds.origin }
 
     var body: some View {
-        let recentTile = recentID.flatMap { layout.visibleTile(for: $0) }
         ZStack(alignment: .topLeading) {
             ForEach(layout.slots) { slot in
                 // 썸네일이 있는 창만 실제 위치에서 날아온다. 없는 창(회색 칸)은 격자 자리에서 나타남.
                 let fly = !settled && slot.item.image != nil
                 let m = fly ? Self.motion(slot, origin: origin) : .identity
                 TileView(slot: slot, highlighted: settled && slot.id == focusedID && slot.opacity > 0,
-                         recent: slot.id == recentTile, chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
+                         recent: recentTiles.contains(slot.id), chrome: settled, cornerRadius: 10 / max(m.scale, 0.01))
                     // 크기는 항상 격자 크기로 고정하고, 움직임은 GPU 변환(scale+offset)만으로 → 매 프레임 레이아웃 없음
                     .frame(width: slot.rect.width, height: slot.rect.height)
                     .scaleEffect(m.scale)

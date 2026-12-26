@@ -286,7 +286,7 @@ private struct GeneralSettingsTab: View {
     @AppStorage(SettingsKey.gestureFingers) private var gestureFingers = 4
     @AppStorage(SettingsKey.autoCheckUpdates) private var autoCheckUpdates = true
     @AppStorage(SettingsKey.showDockIcon) private var showDockIcon = false
-    @AppStorage(SettingsKey.fixedOrder) private var fixedOrder = false
+    @AppStorage(SettingsKey.fixedOrder) private var fixedOrder = true
     @ObservedObject private var hotKeyStatus = HotKeyStatus.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
@@ -329,8 +329,8 @@ private struct GeneralSettingsTab: View {
 
             Section("앱 안의 창 순서") {
                 Picker("순서", selection: $fixedOrder) {
-                    Text("최근에 쓴 순").tag(false)
                     Text("고정").tag(true)
+                    Text("최근에 쓴 순").tag(false)
                 }
                 .pickerStyle(.segmented)
                 if fixedOrder {
@@ -464,7 +464,7 @@ private struct OverlaySettingsTab: View {
 
             Section("표시") {
                 Toggle("최근에 쓴 창 표시", isOn: $markRecent)
-                    .help("창 보기를 열기 직전에 쓰던 창에 주황 테두리와 '최근' 표시를 붙입니다. 그룹 뒤에 가려진 창이면 그룹 맨 앞에 표시합니다.")
+                    .help("그룹을 펼치면 그 앱에서 가장 최근에 쓴 창에 주황 테두리와 '최근' 표시를 붙입니다. 검색 중에는 앱마다 하나씩 붙습니다. 창이 2개 이상인 앱에만 나옵니다.")
             }
 
             Section("그룹") {
