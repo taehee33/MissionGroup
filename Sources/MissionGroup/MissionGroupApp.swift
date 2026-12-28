@@ -553,7 +553,7 @@ private struct DockPreviewSettingsTab: View {
                     Toggle("최근에 쓴 창 표시", isOn: $markRecent)
                         .help("그 앱에서 가장 최근에 쓴 창에 주황 테두리와 '최근' 표시를 붙입니다. 창이 2개 이상일 때만 나옵니다.")
                     Toggle("미리보기에 마우스가 있는 동안 Dock 유지", isOn: $keepDock)
-                        .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 미리보기가 닫히면 되돌립니다.")
+                        .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 마우스가 미리보기를 벗어나면 되돌립니다.")
                 }
                 Section("나타나는 속도") {
                     Picker("속도", selection: $delayMs) {

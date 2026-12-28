@@ -508,6 +508,9 @@ final class DockPreviewController {
         // 우리 앱은 비활성이라, 패널 위에서 움직여도 앞에 있는 앱으로 간 이벤트가 여기로도 들어온다.
         // 그때 선택을 풀면 panelMouseMoved가 바로 다시 선택하면서 테두리가 깜빡인다.
         if panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) { return }
+        // 자동 숨김을 끈 채로 Dock 아이콘을 클릭하면 Chrome 등이 꽉 찬 창을 Dock 높이만큼 줄인다.
+        // 클릭할 때 되돌리면 늦을 수 있으니 패널을 벗어나자마자 되돌린다. (Dock 위의 마우스가 Dock을 붙잡아 준다)
+        if model.drag == nil { DockAutoHideHold.end() }
         if model.hovered != nil { model.hovered = nil }
         if model.messageHovered { model.messageHovered = false }
         guard shown != nil else { return }
@@ -519,7 +522,10 @@ final class DockPreviewController {
 
     private func panelMouseMoved(_ p: CGPoint?) {
         guard shown != nil, model.drag == nil else { return }
-        guard let p else { model.hovered = nil; model.messageHovered = false; scheduleHide(); return }
+        guard let p else {
+            DockAutoHideHold.end()
+            model.hovered = nil; model.messageHovered = false; scheduleHide(); return
+        }
         hideTask?.cancel()
         hideTask = nil
         // 패널로 오는 길에 옆 아이콘을 스쳤어도 다른 앱으로 바뀌지 않게
@@ -560,19 +566,25 @@ final class DockPreviewController {
 
     private func panelClicked(_ p: CGPoint) {
         if let url = openURL {
-            hide("앱 열기")
-            // Dock 아이콘을 클릭한 것과 같다: 실행 중이면 창을 다시 열라고 알리고, 아니면 실행한다
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-                Self.log.debug("앱 열기 결과: \(error == nil)")
+            DockAutoHideHold.end {
+                // Dock 아이콘을 클릭한 것과 같다: 실행 중이면 창을 다시 열라고 알리고, 아니면 실행한다
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+                    Self.log.debug("앱 열기 결과: \(error == nil)")
+                }
             }
+            hide("앱 열기")
             return
         }
         guard let i = model.layout.index(at: p), model.items.indices.contains(i) else { return }
         let item = model.items[i]
+        let held = DockAutoHideHold.holding
+        DockAutoHideHold.end {
+            WindowActivator.focusInBackground(item, fromInactiveApp: true)
+            if held { WindowActivator.restoreHeightIfShrunk(item) }
+        }
         hide("창 선택")
-        WindowActivator.focusInBackground(item, fromInactiveApp: true)
         if !WindowActivator.isTrusted { PermissionGuide.shared.showOnce() }
         for wait in [0.4, 1.2] {
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
