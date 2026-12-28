@@ -58,6 +58,7 @@ enum SettingsKey {
     static let showWallpaper = "overlay.showWallpaper"
     static let showDesktops = "overlay.showDesktops"
     static let markRecent = "overlay.markRecent"
+    static let recentColor = "overlay.recentColor"        // "최근" 표시 색: 기본 색 이름 또는 "#RRGGBB"
     static let expandedSize = "overlay.expandedSize"      // 펼친 그룹이 쓰는 화면 비율 0.3 ~ 0.9
     static let dockPreviewEnabled = "dockPreview.enabled"
     static let dockPreviewDelayMs = "dockPreview.delayMs"
@@ -67,6 +68,7 @@ enum SettingsKey {
     static let dockPreviewPanelHeight = "dockPreview.panelHeight"  // 화면 대비 0.2 ~ 0.75
     static let dockPreviewKeepDock = "dockPreview.keepDock"
     static let dockPreviewMarkRecent = "dockPreview.markRecent"
+    static let dockPreviewRecentColor = "dockPreview.recentColor"
     static let dockPreviewRestoreAutoHide = "dockPreview.restoreAutoHide"  // 내부용: 자동 숨김을 되돌려야 함
     static let fixedOrder = "windows.fixedOrder"            // 앱 안의 창 순서 고정
     static let savedOrder = "windows.savedOrder"            // 내부용: 끌어서 정한 순서
@@ -97,6 +99,7 @@ enum SettingsKey {
             dockPreviewEnabled: false,
             dockPreviewKeepDock: true,
             dockPreviewMarkRecent: true,
+            dockPreviewRecentColor: RecentColor.defaultValue,
             dockPreviewDelayMs: defaultDockPreviewDelayMs,
             dockPreviewSize: defaultDockPreviewSize,
             dockPreviewWidth: defaultDockPreviewWidth,
@@ -123,6 +126,7 @@ enum SettingsKey {
             showWallpaper: true,
             showDesktops: false,
             markRecent: true,
+            recentColor: RecentColor.defaultValue,
             expandedSize: defaultExpandedSize,
         ])
     }

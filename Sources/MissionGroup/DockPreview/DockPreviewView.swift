@@ -63,7 +63,7 @@ struct DockPreviewView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .opacity(item.isMinimized && !on ? 0.6 : 1)
                 .overlay(alignment: .topLeading) { if item.isMinimized { minimizedBadge } }
-                .overlay { if recent { RecentMark(cornerRadius: 6, ring: !on, fontSize: 10) } }
+                .overlay { if recent { RecentMark(colorKey: SettingsKey.dockPreviewRecentColor, cornerRadius: 6, ring: !on, fontSize: 10) } }
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: on ? 3 : 0))
                 .frame(width: rect.width, height: rect.height)
             Text(title)
