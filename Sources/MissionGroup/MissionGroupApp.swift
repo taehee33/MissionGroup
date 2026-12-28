@@ -417,6 +417,7 @@ private struct OverlaySettingsTab: View {
     @AppStorage(SettingsKey.blurAmount) private var blurAmount = SettingsKey.defaultBlurAmount
     @AppStorage(SettingsKey.showDesktops) private var showDesktops = false
     @AppStorage(SettingsKey.markRecent) private var markRecent = true
+    @AppStorage(SettingsKey.recentColor) private var recentColor = RecentColor.defaultValue
     @AppStorage(SettingsKey.hoverDelayMs) private var hoverDelayMs = SettingsKey.defaultHoverDelayMs
     @AppStorage(SettingsKey.expandedSize) private var expandedSize = SettingsKey.defaultExpandedSize
     @AppStorage(SettingsKey.windowMotion) private var windowMotion = true
@@ -427,6 +428,7 @@ private struct OverlaySettingsTab: View {
     /// 이 탭이 바꾸는 키. "기본값으로 되돌리기"가 지운다 (registerDefaults 값으로 돌아감).
     private static let keys = [
         SettingsKey.showWallpaper, SettingsKey.blurBackground, SettingsKey.blurAmount, SettingsKey.showDesktops, SettingsKey.markRecent,
+        SettingsKey.recentColor,
         SettingsKey.hoverDelayMs, SettingsKey.expandedSize, SettingsKey.windowMotion,
         SettingsKey.fadeMs, SettingsKey.thumbnailQuality, SettingsKey.thumbnailCache,
     ]
@@ -442,7 +444,7 @@ private struct OverlaySettingsTab: View {
     }
 
     private var isDefault: Bool {
-        showWallpaper && blurBackground && !showDesktops && markRecent
+        showWallpaper && blurBackground && !showDesktops && markRecent && recentColor == RecentColor.defaultValue
             && blurAmount == SettingsKey.defaultBlurAmount
             && hoverDelayMs == SettingsKey.defaultHoverDelayMs
             && expandedSize == SettingsKey.defaultExpandedSize
@@ -473,7 +475,8 @@ private struct OverlaySettingsTab: View {
 
             Section("표시") {
                 Toggle("최근에 쓴 창 표시", isOn: $markRecent)
-                    .help("그룹을 펼치면 그 앱에서 가장 최근에 쓴 창에 주황 테두리와 '최근' 표시를 붙입니다. 검색 중에는 앱마다 하나씩 붙습니다. 창이 2개 이상인 앱에만 나옵니다.")
+                    .help("그룹을 펼치면 그 앱에서 가장 최근에 쓴 창에 색 테두리와 '최근' 표시를 붙입니다. 검색 중에는 앱마다 하나씩 붙습니다. 창이 2개 이상인 앱에만 나옵니다.")
+                if markRecent { RecentColorRow(key: SettingsKey.recentColor) }
             }
 
             Section("그룹") {
@@ -526,6 +529,7 @@ private struct DockPreviewSettingsTab: View {
     @AppStorage(SettingsKey.dockPreviewEnabled) private var enabled = false
     @AppStorage(SettingsKey.dockPreviewKeepDock) private var keepDock = true
     @AppStorage(SettingsKey.dockPreviewMarkRecent) private var markRecent = true
+    @AppStorage(SettingsKey.dockPreviewRecentColor) private var recentColor = RecentColor.defaultValue
     @AppStorage(SettingsKey.dockPreviewDelayMs) private var delayMs = SettingsKey.defaultDockPreviewDelayMs
     @AppStorage(SettingsKey.dockPreviewSize) private var size = SettingsKey.defaultDockPreviewSize
 
@@ -534,7 +538,7 @@ private struct DockPreviewSettingsTab: View {
     @AppStorage(SettingsKey.dockPreviewPanelHeight) private var panelHeight = SettingsKey.defaultDockPreviewPanelHeight
 
     private var isDefault: Bool {
-        keepDock && markRecent && delayMs == SettingsKey.defaultDockPreviewDelayMs
+        keepDock && markRecent && recentColor == RecentColor.defaultValue && delayMs == SettingsKey.defaultDockPreviewDelayMs
             && size == SettingsKey.defaultDockPreviewSize && width == SettingsKey.defaultDockPreviewWidth
             && panelWidth == SettingsKey.defaultDockPreviewPanelWidth && panelHeight == SettingsKey.defaultDockPreviewPanelHeight
     }
@@ -551,7 +555,8 @@ private struct DockPreviewSettingsTab: View {
             if enabled {
                 Section("표시") {
                     Toggle("최근에 쓴 창 표시", isOn: $markRecent)
-                        .help("그 앱에서 가장 최근에 쓴 창에 주황 테두리와 '최근' 표시를 붙입니다. 창이 2개 이상일 때만 나옵니다.")
+                        .help("그 앱에서 가장 최근에 쓴 창에 색 테두리와 '최근' 표시를 붙입니다. 창이 2개 이상일 때만 나옵니다.")
+                    if markRecent { RecentColorRow(key: SettingsKey.dockPreviewRecentColor) }
                     Toggle("미리보기에 마우스가 있는 동안 Dock 유지", isOn: $keepDock)
                         .help("Dock 자동 숨김을 쓸 때만 해당합니다. 그동안 시스템의 자동 숨김을 잠시 끄고, 마우스가 미리보기를 벗어나면 되돌립니다.")
                 }
@@ -585,6 +590,7 @@ private struct DockPreviewSettingsTab: View {
                             panelHeight = SettingsKey.defaultDockPreviewPanelHeight
                             keepDock = true
                             markRecent = true
+                            recentColor = RecentColor.defaultValue
                         }
                         .disabled(isDefault)
                     }

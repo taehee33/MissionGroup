@@ -406,7 +406,7 @@ struct TileView: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .overlay {
                 // 움직이는 중에는 실제 창과 똑같이 보여야 하므로 숨긴다
-                if recent { RecentMark(cornerRadius: cornerRadius, ring: !highlighted).opacity(chrome ? 1 : 0) }
+                if recent { RecentMark(colorKey: SettingsKey.recentColor, cornerRadius: cornerRadius, ring: !highlighted).opacity(chrome ? 1 : 0) }
             }
             .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.accentColor, lineWidth: highlighted ? 3 : 0))
             .shadow(color: .black.opacity(chrome ? 0.4 : 0), radius: highlighted ? 18 : (chrome ? 10 : 0), y: chrome ? 4 : 0)
@@ -468,25 +468,35 @@ struct TileView: View {
     }
 }
 
-/// 가장 최근에 쓴 창 표시: 주황 테두리와 왼쪽 위 "최근".
+/// 가장 최근에 쓴 창 표시: 테두리와 왼쪽 위 "최근". 색은 설정에서 고른다 (기본 주황).
 /// 가리킨 창의 강조색 테두리와 헷갈리지 않게 색을 달리하고, 색만으로 구분하지 않도록 글자를 함께 쓴다.
 struct RecentMark: View {
     var cornerRadius: CGFloat
     /// 가리킨 창이면 강조색 테두리에 자리를 내준다
-    var ring = true
-    var fontSize: CGFloat = 12
+    var ring: Bool
+    var fontSize: CGFloat
+    @AppStorage private var colorValue: String
+
+    /// colorKey: 색이 저장된 설정 키 (창 보기용 또는 Dock 미리보기용)
+    init(colorKey: String, cornerRadius: CGFloat, ring: Bool = true, fontSize: CGFloat = 12) {
+        self.cornerRadius = cornerRadius
+        self.ring = ring
+        self.fontSize = fontSize
+        _colorValue = AppStorage(wrappedValue: RecentColor.defaultValue, colorKey)
+    }
 
     var body: some View {
+        let color = RecentColor.color(colorValue)
         RoundedRectangle(cornerRadius: cornerRadius)
-            .stroke(Color.orange, lineWidth: ring ? 2.5 : 0)
+            .stroke(Color(nsColor: color), lineWidth: ring ? 2.5 : 0)
             .overlay(alignment: .topLeading) {
                 Text("최근")
                     .font(.system(size: fontSize, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(RecentColor.textColor(on: color))
                     .fixedSize()
                     .padding(.horizontal, fontSize * 0.6)
                     .padding(.vertical, fontSize * 0.15)
-                    .background(Capsule().fill(Color.orange))
+                    .background(Capsule().fill(Color(nsColor: color)))
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                     .padding(fontSize * 0.5)
             }
