@@ -88,6 +88,24 @@ enum WindowActivator {
         }
     }
 
+    /// Dock 자동 숨김을 되돌린 직후 가져온 창이 Dock 높이만큼 줄었으면 클릭 전 크기로 되돌린다.
+    /// 위치와 너비는 그대로이고 높이만 줄었을 때만 손댄다 (사용자가 옮기거나 다른 앱이 배치한 창은 건드리지 않게).
+    static func restoreHeightIfShrunk(_ item: WindowItem) {
+        guard isTrusted, !item.isMinimized, item.pid != ProcessInfo.processInfo.processIdentifier else { return }
+        for wait in [0.3, 1.0] {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) {
+                let axApp = AXUIElementCreateApplication(item.pid)
+                AXUIElementSetMessagingTimeout(axApp, 1)
+                guard let window = findWindow(in: axApp, matching: item), let now = frame(of: window),
+                      now.origin == item.frame.origin, now.width == item.frame.width,
+                      now.height < item.frame.height else { return }
+                var size = item.frame.size
+                guard let value = AXValueCreate(.cgSize, &size) else { return }
+                AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
+            }
+        }
+    }
+
     /// 앱의 최소화된 창 (번호, 제목, 원래 크기). 상대 앱의 응답을 기다리므로 메인 스레드에서 부르지 않는다.
     static func minimizedWindows(pid: pid_t) -> [(id: CGWindowID, title: String, frame: CGRect)] {
         guard isTrusted else { return [] }
